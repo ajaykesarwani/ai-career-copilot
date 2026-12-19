@@ -45,7 +45,8 @@ Return ONLY a valid JSON object with these exact keys:
   "phone": "phone number if present, else empty string",
   "location": "city/region if present, else empty string",
   "address": "full street address ONLY if explicitly present, else empty string",
-  "linkedin_url": "linkedin.com/... URL if present, else empty string"
+  "linkedin_url": "linkedin.com/... URL if present, else empty string",
+  "github_url": "github.com/... URL if present, else empty string"
 }}
 
 Be accurate. Never invent contact details that are not literally present in the text —

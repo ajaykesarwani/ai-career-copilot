@@ -10,33 +10,34 @@ export default function ProfilePage() {
   const { state, dispatch } = useStore()
   const { step, profile, profileComplete } = state
 
-  const [file,        setFile]        = useState(null)
-  const [drag,        setDrag]        = useState(false)
-  const [pipeStep,    setPipeStep]    = useState(-1)
-  const [pipeDone,    setPipeDone]    = useState(-1)
-  const [enriching,   setEnriching]   = useState(false)   // background enrichment spinner
-  const [enrichDone,  setEnrichDone]  = useState(false)   // enrichment finished badge
+  const [file, setFile] = useState(null)
+  const [drag, setDrag] = useState(false)
+  const [pipeStep, setPipeStep] = useState(-1)
+  const [pipeDone, setPipeDone] = useState(-1)
+  const [enriching, setEnriching] = useState(false)   // background enrichment spinner
+  const [enrichDone, setEnrichDone] = useState(false)   // enrichment finished badge
   const [analysisMessages, setAnalysisMessages] = useState(
     profile.analysis ? [{ name: 'Profile Analyst', text: profile.analysis }] : []
   )
   const fileRef = useRef()
 
   // ── Local form state — initialise from persisted profile so returning fills fields ──
-  const [github,   setGithub]   = useState(profile.github_url    || '')
+  const [github, setGithub] = useState(profile.github_url || '')
   const [linkedin, setLinkedin] = useState(profile.linkedin_text || '')
-  const [bio,      setBio]      = useState(profile.bio           || '')
-  const [contactEmail,    setContactEmail]    = useState(profile.email        || '')
-  const [contactPhone,    setContactPhone]    = useState(profile.phone        || '')
-  const [contactLocation, setContactLocation] = useState(profile.location     || '')
-  const [linkedinUrl,     setLinkedinUrl]     = useState(profile.linkedin_url || '')
-  const [prefs,    setPrefs]    = useState(profile.preferences)
+  const [bio, setBio] = useState(profile.bio || '')
+  const [contactEmail, setContactEmail] = useState(profile.email || '')
+  const [contactPhone, setContactPhone] = useState(profile.phone || '')
+  const [contactLocation, setContactLocation] = useState(profile.location || '')
+  const [linkedinUrl, setLinkedinUrl] = useState(profile.linkedin_url || '')
+  const [githubUrl, setGithubUrl] = useState(profile.github_url || '')
+  const [prefs, setPrefs] = useState(profile.preferences)
   const updPref = (k, v) => setPrefs(p => ({ ...p, [k]: v }))
 
   /* ── helpers ── */
   const loading = (msg) => dispatch({ type: 'LOADING', payload: msg })
-  const loaded  = ()    => dispatch({ type: 'LOADED'  })
-  const toast   = (msg) => dispatch({ type: 'TOAST',   payload: msg })
-  const setProf = (p)   => dispatch({ type: 'SET_PROFILE', payload: p })
+  const loaded = () => dispatch({ type: 'LOADED' })
+  const toast = (msg) => dispatch({ type: 'TOAST', payload: msg })
+  const setProf = (p) => dispatch({ type: 'SET_PROFILE', payload: p })
 
   /* ─────────────────────────────────────────────────────────────────────────
    * Step 0 — Resume
@@ -61,6 +62,7 @@ export default function ProfilePage() {
       setContactPhone(parsed.phone || '')
       setContactLocation(parsed.location || '')
       setLinkedinUrl(parsed.linkedin_url || '')
+      setGithubUrl(parsed.github_url || '')
       dispatch({ type: 'SET_STEP', payload: 1 })
       toast(
         parsed.extraction_method === 'ocr_vision'
@@ -71,10 +73,10 @@ export default function ProfilePage() {
       // Graceful fallback — never block the user
       setProf({
         name: 'Alex Johnson', title: 'ML Engineer',
-        skills: ['Python','TensorFlow','PyTorch','NLP','AWS','Docker','FastAPI','TypeScript'],
+        skills: ['Python', 'TensorFlow', 'PyTorch', 'NLP', 'AWS', 'Docker', 'FastAPI', 'TypeScript'],
         summary: 'Experienced ML engineer with 5+ years building production AI systems.',
         years_exp: 5,
-        top_projects: ['Real-time NLP pipeline','RAG chatbot','OSS transformer toolkit'],
+        top_projects: ['Real-time NLP pipeline', 'RAG chatbot', 'OSS transformer toolkit'],
       })
       dispatch({ type: 'SET_STEP', payload: 1 })
       toast('Resume processed (demo mode — add GEMINI_API_KEY for full parsing)')
@@ -125,8 +127,8 @@ export default function ProfilePage() {
       // used to FILL bio if the user left it blank, never to replace it.
       const { github_repos, github_languages, github_summary } = enriched
       setProf({
-        ...(github_repos     ? { github_repos }     : {}),
-        ...(github_languages ? { github_languages }  : {}),
+        ...(github_repos ? { github_repos } : {}),
+        ...(github_languages ? { github_languages } : {}),
         ...(github_summary && !bio ? { bio: github_summary } : {}),
       })
       setEnrichDone(true)
@@ -151,15 +153,15 @@ export default function ProfilePage() {
     setAnalysisMessages([])
     dispatch({ type: 'SET_STEP', payload: 3 })
 
-    // Animate pipeline steps in parallel with the real API call
-    ;(async () => {
-      for (let i = 0; i < 5; i++) {
-        setPipeStep(i)
-        await new Promise(r => setTimeout(r, 700))
-        setPipeDone(i)
-      }
-      setPipeStep(-1)
-    })()
+      // Animate pipeline steps in parallel with the real API call
+      ; (async () => {
+        for (let i = 0; i < 5; i++) {
+          setPipeStep(i)
+          await new Promise(r => setTimeout(r, 700))
+          setPipeDone(i)
+        }
+        setPipeStep(-1)
+      })()
 
     try {
       const result = await api.analyseProfile({
@@ -236,14 +238,14 @@ export default function ProfilePage() {
             </div>
             <div>
               <SectionLabel>Preferences</SectionLabel>
-              {profile.preferences.roles     && <PrefRow icon="🎯">{profile.preferences.roles}</PrefRow>}
+              {profile.preferences.roles && <PrefRow icon="🎯">{profile.preferences.roles}</PrefRow>}
               {profile.preferences.locations && <PrefRow icon="📍">{profile.preferences.locations}</PrefRow>}
-              {profile.preferences.salary    && <PrefRow icon="💰">{profile.preferences.salary}</PrefRow>}
+              {profile.preferences.salary && <PrefRow icon="💰">{profile.preferences.salary}</PrefRow>}
               <div style={{ fontSize: '.82rem', color: 'var(--text-2)' }}>
                 {[
-                  profile.preferences.remote  && 'Remote',
-                  profile.preferences.hybrid  && 'Hybrid',
-                  profile.preferences.onsite  && 'On-site',
+                  profile.preferences.remote && 'Remote',
+                  profile.preferences.hybrid && 'Hybrid',
+                  profile.preferences.onsite && 'On-site',
                 ].filter(Boolean).join(' · ')}
               </div>
             </div>
@@ -618,7 +620,7 @@ export default function ProfilePage() {
                 Work mode
               </div>
               <div style={{ display: 'flex', gap: '1rem' }}>
-                {['remote','hybrid','onsite'].map(m => (
+                {['remote', 'hybrid', 'onsite'].map(m => (
                   <label key={m} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '.875rem', cursor: 'pointer' }}>
                     <input
                       type="checkbox"
