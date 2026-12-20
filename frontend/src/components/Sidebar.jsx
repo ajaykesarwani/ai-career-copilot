@@ -155,6 +155,7 @@ export default function Sidebar() {
           { icon: '🔍', label: 'Find jobs now', page: 'jobs' },
           { icon: '📄', label: 'My applications', page: 'applications' },
           { icon: '🤖', label: 'Interview prep', page: 'coach' },
+          { icon: '💼', label: 'Recruiter search', page: 'recruiter' },
         ].map(item => (
           <button key={item.label} onClick={() => dispatch({ type: 'SET_PAGE', payload: item.page })} style={{
             display: 'flex', alignItems: 'center', gap: 10, padding: '.55rem .75rem',

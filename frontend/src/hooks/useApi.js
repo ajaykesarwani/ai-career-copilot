@@ -93,6 +93,47 @@ export const api = {
   coachChat: (body) =>
     request('/coach/chat', { method: 'POST', body: JSON.stringify(body) }, 30_000),
 
+  // Recruiter
+  uploadRecruiterResumes: (files) => {
+    const form = new FormData()
+    for (const file of files) {
+      form.append('files', file)
+    }
+    const controller = new AbortController()
+    const fetchPromise = fetch(`${BASE}/recruiter/upload`, {
+      method: 'POST',
+      body: form,
+      signal: controller.signal,
+    })
+    return withTimeout(fetchPromise, controller, 300_000)
+      .then(async (r) => {
+        if (!r.ok) {
+          const err = await r.json().catch(() => ({ error: r.statusText }))
+          throw new Error(err.error || err.detail || `HTTP ${r.status}`)
+        }
+        return r.json()
+      })
+  },
+
+  clarifyRecruiterQuery: (query) =>
+    request('/recruiter/clarify', { method: 'POST', body: JSON.stringify({ query }) }, 45_000),
+
+  rankRecruiterCandidates: async (query, top_n = 10, mode = 'query', ranker_mode = 'llm') => {
+    const controller = new AbortController()
+    const fetchPromise = fetch(`${BASE}/recruiter/rank`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, top_n, mode, ranker_mode }),
+      signal: controller.signal,
+    })
+    const res = await withTimeout(fetchPromise, controller, 90_000)
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: res.statusText }))
+      throw new Error(err.error || err.detail || `HTTP ${res.status}`)
+    }
+    return res.json()
+  },
+
   // Coach streaming — returns an async generator of text chunks
   coachStream: async function* (body) {
     const res = await fetch(`${BASE}/coach/stream`, {

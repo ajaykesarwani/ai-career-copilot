@@ -13,6 +13,7 @@ const tabs = [
   { id: 'jobs', label: 'Jobs', badge: true },
   { id: 'applications', label: 'Applications' },
   { id: 'coach', label: 'AI Coach' },
+  { id: 'recruiter', label: 'Recruiter' },
 ]
 
 export default function Nav() {

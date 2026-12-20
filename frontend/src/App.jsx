@@ -6,6 +6,7 @@ import ProfilePage from './pages/ProfilePage.jsx'
 import JobsPage from './pages/JobsPage.jsx'
 import ApplicationsPage from './pages/ApplicationsPage.jsx'
 import CoachPage from './pages/CoachPage.jsx'
+import RecruiterSearch from './pages/RecruiterSearch.jsx'
 import Loader from './components/Loader.jsx'
 import Toast from './components/Toast.jsx'
 
@@ -22,6 +23,7 @@ function Layout() {
           {state.page === 'jobs'         && <JobsPage />}
           {state.page === 'applications' && <ApplicationsPage />}
           {state.page === 'coach'        && <CoachPage />}
+          {state.page === 'recruiter'    && <RecruiterSearch />}
         </main>
       </div>
       {state.loading && <Loader message={state.loadingMsg} />}

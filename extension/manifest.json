@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "AI Career Copilot — Recruiter Match",
+  "version": "0.1.0",
+  "description": "Grab any job description from the active tab and rank your uploaded candidates via the shared recruiter API.",
+  "permissions": ["activeTab", "scripting"],
+  "host_permissions": ["http://localhost:8000/*", "http://127.0.0.1:8000/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Match Candidates"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["dist/content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

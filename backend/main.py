@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 from dotenv import load_dotenv
 
-from routers import profile, jobs, applications, coach, ops
+from routers import profile, jobs, applications, coach, ops, recruiter
 
 # Load .env from the project root (parent of backend/) regardless of
 # which directory uvicorn is launched from.
@@ -70,6 +70,7 @@ app.include_router(jobs.router,         prefix="/api/jobs",         tags=["Jobs"
 app.include_router(applications.router, prefix="/api/applications", tags=["Applications"])
 app.include_router(coach.router,        prefix="/api/coach",        tags=["Coach"])
 app.include_router(ops.router,          prefix="/api/ops",          tags=["Ops & Evaluation"])
+app.include_router(recruiter.router,    prefix="/api/recruiter",    tags=["Recruiter"])
 
 @app.get("/health")
 async def health():
