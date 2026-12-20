@@ -111,7 +111,7 @@ def _extract_pdf_via_vision_ocr(file_bytes: bytes, max_pages: int = 5) -> str:
         if not images:
             return ""
 
-        model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+        model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
         prompt = (
             "This is a scanned resume/CV. Transcribe ALL visible text exactly as it "
             "appears, preserving section structure (name, contact info, summary, "

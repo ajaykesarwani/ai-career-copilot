@@ -44,7 +44,7 @@ async def analyse_layout(file_bytes: bytes, filename: str) -> dict:
     try:
         import google.generativeai as genai
         genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+        model = genai.GenerativeModel(os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
 
         prompt = """Analyse this resume image and return ONLY a JSON object describing its visual layout.
 

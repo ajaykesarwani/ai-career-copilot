@@ -24,9 +24,9 @@ def _ensure_configured():
 
 # Model is configurable via GEMINI_MODEL since Google retires Gemini model
 # IDs on a rolling basis (see https://ai.google.dev/gemini-api/docs/deprecations).
-# gemini-2.0-flash was retired June 1, 2026 — gemini-2.5-flash is the current
+# gemini-2.0-flash was retired June 1, 2026 — gemini-3.5-flash-lite is the current
 # supported default. Override with GEMINI_MODEL if Google ships a newer one.
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 def _get_model(system: Optional[str] = None) -> genai.GenerativeModel:
     _ensure_configured()

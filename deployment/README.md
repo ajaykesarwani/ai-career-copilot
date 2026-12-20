@@ -79,7 +79,7 @@ brew install ngrok && ngrok http 8000
 | Variable | Required | Description |
 |---|---|---|
 | `GEMINI_API_KEY` | ✅ | Get from [aistudio.google.com/app/apikey](https://aistudio.google.com/app/apikey) |
-| `GEMINI_MODEL` | Optional | Default `gemini-2.5-flash`. Google retires model IDs periodically — see [deprecations](https://ai.google.dev/gemini-api/docs/deprecations) |
+| `GEMINI_MODEL` | Optional | Default `gemini-3.5-flash-lite`. Google retires model IDs periodically — see [deprecations](https://ai.google.dev/gemini-api/docs/deprecations) |
 | `GROQ_API_KEY` | Optional | Enables automatic fallback when Gemini returns a 429. Get from [console.groq.com/keys](https://console.groq.com/keys) |
 | `GROQ_MODEL` | Optional | Default `openai/gpt-oss-120b`. Groq also retires model IDs periodically — see [console.groq.com/docs/models](https://console.groq.com/docs/models) |
 | `GITHUB_TOKEN` | Optional | GitHub PAT → 5,000 req/hr vs 60 unauthenticated, plus pinned-repo access |

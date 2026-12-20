@@ -41,7 +41,7 @@ if [ "$PROJECT_ID" = "your-gcp-project-id" ]; then
   exit 1
 fi
 
-GEMINI_MODEL="${GEMINI_MODEL:-gemini-2.5-flash}"
+GEMINI_MODEL="${GEMINI_MODEL:-gemini-3.5-flash-lite}"
 
 echo "✦ AI Career Copilot — Cloud Run Deployment"
 echo "  Project:  $PROJECT_ID"

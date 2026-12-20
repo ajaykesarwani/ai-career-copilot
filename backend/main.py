@@ -73,7 +73,7 @@ app.include_router(ops.router,          prefix="/api/ops",          tags=["Ops &
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "model": os.getenv("GEMINI_MODEL", "gemini-2.5-flash")}
+    return {"status": "ok", "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")}
 
 # Static + favicon (optional)
 app.mount("/static", StaticFiles(directory="static"), name="static")

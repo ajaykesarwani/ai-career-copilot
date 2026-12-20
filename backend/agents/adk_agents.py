@@ -28,9 +28,9 @@ from utils.observability import record_trace
 from utils.guardrails import sanitize_for_prompt
 
 APP_NAME = "ai_career_copilot"
-# gemini-2.0-flash was retired June 1, 2026 by Google; gemini-2.5-flash is
+# gemini-2.0-flash was retired June 1, 2026 by Google; gemini-3.5-flash-lite is
 # the current supported default. Override via GEMINI_MODEL if needed.
-MODEL    = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL    = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 
 async def _run_adk_agent(

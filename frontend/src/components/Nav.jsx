@@ -54,7 +54,7 @@ export default function Nav() {
       </div>
 
       <div style={{ fontSize: '.8rem', color: 'var(--text-3)' }}>
-        {state.profileComplete ? '✅ Profile ready · Gemini 2.0 Flash' : 'Complete profile to begin'}
+        {state.profileComplete ? '✅ Profile ready · gemini-3.5-flash-lite' : 'Complete profile to begin'}
       </div>
     </nav>
   )

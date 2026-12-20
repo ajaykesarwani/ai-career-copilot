@@ -95,7 +95,7 @@ export default function Sidebar() {
                 📊 {profile.github_contributions}
               </div>
             )}
-            {profile.github_pinned?.slice(0,2).map((repo, i) => (
+            {profile.github_pinned?.slice(0, 2).map((repo, i) => (
               <div key={i} style={{ fontSize: '.72rem', color: 'var(--text-2)', marginBottom: '.2rem' }}>
                 📌 {repo.split(' — ')[0]}
               </div>
@@ -152,9 +152,9 @@ export default function Sidebar() {
           Quick actions
         </div>
         {[
-          { icon: '🔍', label: 'Find jobs now',      page: 'jobs' },
-          { icon: '📄', label: 'My applications',    page: 'applications' },
-          { icon: '🤖', label: 'Interview prep',     page: 'coach' },
+          { icon: '🔍', label: 'Find jobs now', page: 'jobs' },
+          { icon: '📄', label: 'My applications', page: 'applications' },
+          { icon: '🤖', label: 'Interview prep', page: 'coach' },
         ].map(item => (
           <button key={item.label} onClick={() => dispatch({ type: 'SET_PAGE', payload: item.page })} style={{
             display: 'flex', alignItems: 'center', gap: 10, padding: '.55rem .75rem',
@@ -171,7 +171,7 @@ export default function Sidebar() {
       </div>
 
       <div style={{ marginTop: 'auto', fontSize: '.72rem', color: 'var(--text-3)', textAlign: 'center', padding: '.5rem' }}>
-        Powered by Gemini 2.0 Flash<br />6-agent pipeline
+        Powered by gemini-3.5-flash-lite<br />6-agent pipeline
       </div>
     </aside>
   )

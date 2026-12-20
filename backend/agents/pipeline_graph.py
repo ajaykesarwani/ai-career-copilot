@@ -266,7 +266,7 @@ def build_coach_graph() -> StateGraph:
         """Lazy LLM instantiation — deferred so API key is read at call time, not build time."""
         from langchain_google_genai import ChatGoogleGenerativeAI
         return ChatGoogleGenerativeAI(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
             google_api_key=os.getenv("GEMINI_API_KEY", ""),
             max_output_tokens=800,
         ).bind_tools(tools)

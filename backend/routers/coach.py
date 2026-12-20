@@ -147,7 +147,7 @@ async def coach_stream(req: CoachRequest):
             gemini_history.append({"role": role, "parts": [m["content"]]})
         last_msg = messages_raw[-1]["content"] if messages_raw else ""
         model = genai.GenerativeModel(
-            os.getenv("GEMINI_MODEL", "gemini-2.5-flash"), system_instruction=system
+            os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"), system_instruction=system
         )
 
     async def event_stream():

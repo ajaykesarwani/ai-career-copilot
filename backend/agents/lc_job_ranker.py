@@ -122,7 +122,7 @@ def build_lc_job_ranker() -> object:
     def _get_llm():
         """Lazy — read API key at call time, not module-load time."""
         return ChatGoogleGenerativeAI(
-            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
             google_api_key=os.getenv("GEMINI_API_KEY", ""),
             max_output_tokens=2500,
         ).bind_tools(tools)
