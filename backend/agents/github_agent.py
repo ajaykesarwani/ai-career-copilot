@@ -26,7 +26,7 @@ class GitHubAgent(BaseAgent):
 
     @traced("GitHubAgent", "enrich")
     async def enrich(self, github_url: str) -> dict:
-        username = github_url.rstrip("/").split("/")[-1].split("?")[0]
+        username = github_url.strip().rstrip("/").split("/")[-1].split("?")[0]
         headers  = self._headers()
 
         async with httpx.AsyncClient(timeout=20) as client:
