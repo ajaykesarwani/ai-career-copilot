@@ -46,7 +46,7 @@ services:
     staticPublishPath: frontend/dist
     envVars:
       - key: VITE_API_URL
-        value: https://career-copilot-api.onrender.com/api
+        value: https://career-copilot-api-n18b.onrender.com/api
     routes:
       - type: rewrite
         source: /*
