@@ -1,8 +1,6 @@
 import os
 import sys
 import json
-import asyncio
-from typing import Optional
 
 # Ensure the backend directory is in the import path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

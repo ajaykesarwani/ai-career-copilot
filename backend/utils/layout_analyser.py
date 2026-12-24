@@ -18,7 +18,6 @@ doc_export.py which uses it to select the right rendering template.
 """
 
 from __future__ import annotations
-import io
 import os
 import re
 import json
@@ -113,7 +112,7 @@ def _first_page_image(file_bytes: bytes, filename: str) -> Optional[bytes]:
                 tmp_docx = f.name
             try:
                 tmp_dir = tempfile.mkdtemp()
-                result = subprocess.run(
+                subprocess.run(
                     ["libreoffice", "--headless", "--convert-to", "pdf",
                      "--outdir", tmp_dir, tmp_docx],
                     capture_output=True, timeout=20

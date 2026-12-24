@@ -298,6 +298,74 @@ sequenceDiagram
 
 ---
 
+## Recruiter Search & Chrome Extension
+
+A second product surface on the same backend: recruiters upload a pool of resumes, then find the best match for a job description — from the web app (`/recruiter`) or straight from any job page via the Chrome extension.
+
+```
+resumes ─▶ extract text ─▶ strip injected lines ─▶ LLM parse ─▶ normalise ─▶ dedupe ─▶ batch-embed ─▶ index
+           (concurrent · per-file errors · identical files skipped before the LLM call · append or replace)
+
+JD / query ─▶ filters (min years, must-have skills)
+           ─▶ score ALL candidates: BM25 (stemmed) + dense (numpy) + evidence-weighted skill coverage
+           ─▶ shortlist (+ per-signal recall guard) ─▶ LLM rerank in batches of 8, grounded in coverage facts
+           ─▶ blend 75 % LLM / 25 % retrieval ─▶ results with matched / missing skills, strengths, gaps
+              └─ a batch fails → keeps retrieval score (partial) · all fail → stage-1 ranking (degraded)
+```
+
+| Concern | What it does | Where |
+|---|---|---|
+| **Requirement analysis** | Splits a JD into must-have / nice-to-have skills and min years; scores *demonstrated* skills 1.0 vs *only-listed* 0.25 | `backend/utils/jd_analysis.py` |
+| **Dense retrieval** | Weighted multi-field cosine as numpy matrices (≈ 0.5 s for 5,000 candidates); batched embedding calls; cached query vectors | `utils/vector_index.py`, `utils/embeddings.py` |
+| **Dedup** | Hash-blocked on email / LinkedIn slug / order-insensitive name; never merges on *name + title* alone | `utils/candidate_index.py` |
+| **Retrieval** | Immutable inverted-index BM25 with light stemming; evidence fields weighted over self-reported skills | same |
+| **Ranking pipeline** | Filters, fused scoring, recall guard, batched grounded rerank, blend, result cache | `utils/recruiter_ranker.py` |
+| **LLM layer** | `utils/llm.py`: Gemini → Groq on *any* failure, circuit breaker, regex last resort; `GET /api/ops/llm-check` | `backend/utils/llm.py` |
+| **Evaluation** | nDCG / MRR / P@1 / keyword-trap rate on the production code: `python scripts/eval_ranking.py --detail` | `backend/evaluation/` |
+| **Web UI** | Filters, append-or-replace uploads, pool restored after refresh, cancel-stale searches, skill chips, strengths/gaps, contact links, CSV export (formula-injection-safe) | `frontend/src/pages/RecruiterSearch.jsx` |
+| **Extension** | MV3, TypeScript, on-demand injection under `activeTab`, `JobPosting` JSON-LD first | `extension/` |
+
+API additions: `POST /rank` accepts `min_years` and `must_have`; `POST /upload?mode=append`; `GET|DELETE /pool`. Responses carry `requirements`, `meta.stages`, `meta.cache_hit`, `meta.partial`, and per-result `matched_skills`, `missing_skills`, `llm_score`, `retrieval_score`.
+
+Design trade-offs, measurements and the scale path to ~1M records: [`ARCHITECTURE_DECISIONS.md`](ARCHITECTURE_DECISIONS.md).
+
+### Chrome extension
+
+```bash
+cd extension
+npm ci
+npm run build          # typecheck + bundle → dist/popup.js
+```
+
+Then `chrome://extensions` → enable *Developer mode* → *Load unpacked* → select the `extension/` folder.
+Open a job posting, click the icon, **Grab from page**, **Find top N**.
+
+- The backend URL defaults to `http://localhost:8000`. For a hosted backend enter its `https://` URL; Chrome will ask you to approve *that origin* the first time (least privilege — the manifest only ships `localhost`).
+- Upload candidates in the web app first; the extension ranks against the current pool.
+
+---
+
+## Development & Testing
+
+```bash
+# Backend (Python 3.11+)
+cd backend
+pip install -r requirements.txt -r requirements-dev.txt
+ruff check .
+pytest                      # 165 tests — no API keys or network needed
+
+# Extension
+cd extension
+npm ci && npm run typecheck && npm test && npm run build
+
+# Frontend
+cd frontend && npm ci && npm test && npm run build
+```
+
+CI (`.github/workflows/ci.yml`) runs all three on every push and PR. Tests never call a real LLM: the provider functions are stubbed, so the suite covers the Gemini→Groq fallback chain and the degraded mode deterministically.
+
+---
+
 ## Project Structure
 
 ```
@@ -323,7 +391,9 @@ ai-career-copilot/
 │   │   ├── jobs.py                  /api/jobs — 3-tier search
 │   │   ├── applications.py          /api/applications — generate + layout-aware export
 │   │   ├── coach.py                 /api/coach — LangGraph primary + streaming fallback
-│   │   └── ops.py                   /api/ops — traces, stats, graphs, eval
+│   │   ├── ops.py                   /api/ops — traces, stats, graphs, eval
+│   │   └── recruiter.py             /api/recruiter — upload, clarify, rank (thin HTTP layer)
+│   ├── tests/                       pytest: core logic, guardrails, API (LLMs stubbed)
 │   ├── models/
 │   │   └── schemas.py               Pydantic: CandidateProfile, ResumeLayout, Job, …
 │   └── utils/
@@ -331,6 +401,8 @@ ai-career-copilot/
 │       ├── layout_analyser.py       Gemini Vision → ResumeLayout detection
 │       ├── doc_export.py            Layout-aware PDF (ReportLab) + DOCX (python-docx)
 │       ├── job_search_tool.py       Adzuna API — country routing, recency, location
+│       ├── candidate_index.py       Pure search core: normalise, blocked dedup, BM25, hybrid rank
+│       ├── candidate_store.py       Atomic immutable pool + index snapshots
 │       ├── guardrails.py            Prompt-injection screening (input + output)
 │       ├── observability.py         @traced + ring buffer + stats
 │       └── eval_harness.py          Rubric scoring for cover letters, resumes, jobs
@@ -348,6 +420,9 @@ ai-career-copilot/
 │       └── hooks/
 │           ├── useStore.jsx          Global state (layout, pinned repos, li_structured)
 │           └── useApi.js             API client (exportDoc passes resume_layout)
+├── extension/                       MV3 Chrome extension (TypeScript, esbuild, vitest)
+│   └── src/                         jd-extractor.ts · api.ts · popup.ts · types.ts
+├── .github/workflows/ci.yml         backend + extension + frontend
 ├── deployment/
 │   ├── deploy.sh                    Cloud Run one-command deploy
 │   ├── render.yaml                  Render.com blueprint

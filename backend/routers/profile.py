@@ -14,7 +14,7 @@ Socials enrichment:
     all normalised through Gemini LLM structuring
 """
 
-import sys, os, asyncio
+import sys, os, asyncio, logging, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from fastapi import APIRouter, UploadFile, File, HTTPException
@@ -28,14 +28,75 @@ from agents import (
     run_profile_pipeline,
 )
 from utils import extract_text, layout_analyser
+from utils import heuristic_parser, llm
 from utils.guardrails import screen_text
 
 router = APIRouter()
+log = logging.getLogger("profile")
 
 _resume_parser = ResumeParserAgent()
 _github_agent  = GitHubAgent()
 _linkedin_agent = LinkedInAgent()
 _merger_agent  = ProfileMergerAgent()
+
+
+# Wall-clock budgets (seconds). Each must stay BELOW the frontend's timeout for its endpoint
+# (socials 75 s, analyse 100 s) so the user gets a real answer, not a client-side abort.
+_GITHUB_BUDGET_S = float(os.getenv("GITHUB_BUDGET_S", "40"))
+_LINKEDIN_BUDGET_S = float(os.getenv("LINKEDIN_BUDGET_S", "25"))
+_ADK_PARSE_BUDGET_S = float(os.getenv("ADK_PARSE_BUDGET_S", "30"))
+_ANALYSE_BUDGET_S = float(os.getenv("ANALYSE_BUDGET_S", "80"))
+_LANGGRAPH_CAP_S = float(os.getenv("LANGGRAPH_CAP_S", "35"))
+_ADK_CAP_S = float(os.getenv("ADK_CAP_S", "30"))
+
+
+async def _parse_resume_resilient(raw_text: str) -> tuple[dict, str]:
+    """
+    Returns ``(parsed_fields, notice)``. Never raises for provider problems: the worst
+    case is a regex-only result with a notice telling the user to review the fields.
+    """
+    notices: list[str] = []
+    parsed: dict = {}
+
+    # 1) ADK — only if Gemini is usable right now. After a quota error the breaker is open
+    #    and we skip straight to the provider-agnostic parser (no wasted call, no latency).
+    if llm.configured("gemini") and not llm.is_open("gemini"):
+        try:
+            parsed = await asyncio.wait_for(get_adk_resume_parser().parse(raw_text), _ADK_PARSE_BUDGET_S)
+            if heuristic_parser.is_empty(parsed):
+                raise RuntimeError("ADK parser returned no usable fields")
+        except Exception as adk_err:  # noqa: BLE001
+            kind = llm.classify_error(adk_err)
+            llm.trip("gemini", kind)  # ADK bypasses utils.llm, so tell the breaker ourselves
+            log.warning("ADK resume parser failed (%s, %s: %s); falling back", kind,
+                        type(adk_err).__name__, str(adk_err)[:200])
+            parsed = {}
+            notices.append("Gemini quota reached" if kind == "quota" else "Gemini parser unavailable")
+
+    # 2) Shared LLM layer: Gemini → Groq, falling through on errors AND unparseable output.
+    if heuristic_parser.is_empty(parsed):
+        try:
+            parsed = await _resume_parser.parse(raw_text)
+            if heuristic_parser.is_empty(parsed):
+                raise RuntimeError("model returned no usable fields")
+            if notices:
+                notices[-1] += " — parsed with the backup model"
+        except Exception as e:  # noqa: BLE001
+            log.warning("LLM resume parsing failed entirely (%s); using regex extraction only", e)
+            parsed = {}
+            notices.append("AI parsing is unavailable (all providers failed)")
+
+    # 3) Deterministic pass: contact details are exact strings, so regex fills any gaps.
+    parsed, filled = heuristic_parser.fill_gaps(parsed, raw_text)
+    if filled:
+        log.info("Regex filled fields the model left blank: %s", filled)
+    notice = ""
+    if any("unavailable (all providers" in n for n in notices):
+        notice = ("AI parsing is unavailable right now, so only contact details and skills were read "
+                  "automatically. Please review and complete the fields below.")
+    elif notices:
+        notice = notices[-1] + ". Please review the fields below."
+    return parsed, notice
 
 
 @router.post("/parse", response_model=CandidateProfile)
@@ -72,16 +133,14 @@ async def parse_resume(file: UploadFile = File(...)):
     if not guard.safe:
         raw_text = "[Content flagged as potentially unsafe and excluded from parsing.]"
 
-    # Parse structured fields — ADK primary, original fallback
-    parsed = {}
-    try:
-        adk_parser = get_adk_resume_parser()
-        parsed = await adk_parser.parse(raw_text)
-    except Exception:
-        try:
-            parsed = await _resume_parser.parse(raw_text)
-        except Exception as e:
-            raise HTTPException(500, f"Resume parsing failed: {e}")
+    # Parse structured fields. Order: ADK (Gemini) → shared LLM layer (Gemini→Groq) →
+    # deterministic regex. Each step is tried on *any* failure or empty result, and the
+    # regex pass always fills contact fields the model left blank.
+    parsed, notice = await _parse_resume_resilient(raw_text)
+
+    contact = [parsed.get(k) for k in ("email", "phone", "location", "linkedin_url", "github_url")]
+    log.info("Resume parsed: method=%s chars=%d name=%r contact_fields_found=%d/5 notice=%r",
+             method, len(raw_text), parsed.get("name", ""), sum(bool(c) for c in contact), notice)
 
     # --- NORMALIZE ADK OUTPUT TO MATCH CandidateProfile SCHEMA ---
 
@@ -124,6 +183,7 @@ async def parse_resume(file: UploadFile = File(...)):
         raw_resume=raw_text[:4000],
         extraction_method=method,
         resume_layout=layout_obj,
+        parse_notice=notice,
         **parsed,
     )
 
@@ -160,7 +220,23 @@ async def enrich_socials(req: SocialsRequest):
         if (req.current_profile.linkedin_url or req.linkedin_text) else asyncio.sleep(0, result={})
     )
 
-    gh_data, li_data = await asyncio.gather(gh_task, li_task, return_exceptions=True)
+    # Independent budgets: a slow LinkedIn fetch must not eat GitHub's time, and vice versa.
+    gh_data, li_data = await asyncio.gather(
+        asyncio.wait_for(gh_task, _GITHUB_BUDGET_S),
+        asyncio.wait_for(li_task, _LINKEDIN_BUDGET_S),
+        return_exceptions=True,
+    )
+
+    notices: list[str] = []
+    for label, result in (("GitHub", gh_data), ("LinkedIn", li_data)):
+        if isinstance(result, asyncio.TimeoutError):
+            notices.append(f"{label} enrichment timed out")
+            log.warning("%s enrichment exceeded its time budget", label)
+        elif isinstance(result, BaseException):
+            notices.append(f"{label} enrichment failed")
+            log.warning("%s enrichment failed: %s: %s", label, type(result).__name__, result)
+    if notices:
+        profile["enrichment_notice"] = "; ".join(notices) + " — your profile is unchanged. You can continue or retry."
 
     if isinstance(gh_data, dict):
         profile.update(gh_data)
@@ -194,6 +270,70 @@ async def enrich_socials(req: SocialsRequest):
     return CandidateProfile(**profile)
 
 
+async def _run_analysis(profile_dict: dict, prefs_dict: dict) -> dict:
+    """
+    Produce the analysis within ``_ANALYSE_BUDGET_S`` seconds or fail with a clear 503.
+
+    Previously this ran up to three complete pipelines back-to-back (LangGraph, then ADK, then
+    the direct merger). The LangGraph path *re-parsed the résumé and re-fetched GitHub* even
+    though both had been done in earlier steps, and its merge node swallowed errors and returned
+    score 0, which silently triggered the next full attempt — up to ~7 sequential LLM calls.
+    Now: reuse what was already extracted, try the cheapest healthy path first, give each attempt
+    a slice of one overall deadline, and skip Gemini-only paths while Gemini is known-unhealthy.
+    """
+    deadline = time.monotonic() + _ANALYSE_BUDGET_S
+
+    def left(cap: float) -> float:
+        return max(1.0, min(cap, deadline - time.monotonic()))
+
+    gemini_healthy = lambda: llm.configured("gemini") and not llm.is_open("gemini")  # noqa: E731
+    already_parsed = bool(profile_dict.get("skills") or profile_dict.get("title"))
+
+    attempts: list[tuple[str, float, object]] = []
+    if not already_parsed and gemini_healthy():
+        # Nothing extracted yet: the LangGraph pipeline (parse → enrich → merge) does the whole job.
+        attempts.append(("langgraph", _LANGGRAPH_CAP_S, lambda: _analyse_langgraph(profile_dict, prefs_dict)))
+    if gemini_healthy():
+        attempts.append(("adk", _ADK_CAP_S, lambda: get_adk_profile_merger().merge_and_analyse(profile_dict, prefs_dict)))
+    # Provider-agnostic path (Gemini → Groq): always last, gets whatever time remains.
+    attempts.append(("direct", float("inf"), lambda: _merger_agent.merge_and_analyse(profile_dict, prefs_dict)))
+
+    errors: list[str] = []
+    for name, cap, run in attempts:
+        if name == "adk" and not gemini_healthy():
+            continue  # Gemini was paused by an earlier failure in this very request
+        try:
+            result = await asyncio.wait_for(run(), left(cap))
+            if result and result.get("strength_score", 0) > 0:
+                log.info("analysis produced by %s path", name)
+                return result
+            errors.append(f"{name}: empty result")
+        except Exception as e:  # noqa: BLE001
+            kind = llm.classify_error(e)
+            if name != "direct":
+                llm.trip("gemini", kind)  # these paths are Gemini-bound; tell the breaker
+            errors.append(f"{name}: {kind} ({type(e).__name__})")
+            log.warning("analysis path %s failed (%s): %s", name, kind, e)
+
+    raise HTTPException(
+        503,
+        "The AI analysis could not be completed in time (" + "; ".join(errors) + "). "
+        "Your profile is saved — please try again in a minute.",
+    )
+
+
+async def _analyse_langgraph(profile_dict: dict, prefs_dict: dict) -> dict:
+    pr = await run_profile_pipeline(
+        raw_resume=profile_dict.get("raw_resume", ""),
+        preferences=prefs_dict,
+        github_url=profile_dict.get("github_url", ""),
+        linkedin_text=profile_dict.get("linkedin_text", ""),
+        bio=profile_dict.get("bio", ""),
+    )
+    return {"analysis": pr["analysis"], "strength_score": pr["strength_score"],
+            "suggested_skills": pr["suggested_skills"], "best_fit_roles": pr["best_fit_roles"]}
+
+
 @router.post("/analyse", response_model=AnalysisResponse)
 async def analyse_profile(req: AnalysisRequest):
     """
@@ -204,38 +344,7 @@ async def analyse_profile(req: AnalysisRequest):
     """
     profile_dict = req.profile.model_dump()
     prefs_dict   = req.preferences.model_dump()
-    result = None
-
-    # Path 1: LangGraph
-    try:
-        pr = await run_profile_pipeline(
-            raw_resume=profile_dict.get("raw_resume", ""),
-            preferences=prefs_dict,
-            github_url=profile_dict.get("github_url", ""),
-            linkedin_text=profile_dict.get("linkedin_text", ""),
-            bio=profile_dict.get("bio", ""),
-        )
-        if pr.get("strength_score", 0) > 0:
-            result = {
-                "analysis":         pr["analysis"],
-                "strength_score":   pr["strength_score"],
-                "suggested_skills": pr["suggested_skills"],
-                "best_fit_roles":   pr["best_fit_roles"],
-            }
-    except Exception:
-        pass
-
-    # Path 2: ADK
-    if not result:
-        try:
-            adk_merger = get_adk_profile_merger()
-            result = await adk_merger.merge_and_analyse(profile_dict, prefs_dict)
-        except Exception:
-            pass
-
-    # Path 3: Original
-    if not result:
-        result = await _merger_agent.merge_and_analyse(profile_dict, prefs_dict)
+    result = await _run_analysis(profile_dict, prefs_dict)
 
     updated = CandidateProfile(**{**profile_dict, **result, "strength_score": result["strength_score"]})
     return AnalysisResponse(

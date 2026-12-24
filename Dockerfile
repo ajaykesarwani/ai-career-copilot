@@ -27,6 +27,11 @@ COPY backend/ ./backend/
 # `Path(__file__).parent / ".." / "frontend" / "dist"`.
 COPY --from=frontend-build /build/frontend/dist ./frontend/dist
 
+# Run unprivileged: a compromised resume parser (PDF/DOCX libs process untrusted
+# files) should not get root inside the container.
+RUN useradd --system --create-home --uid 10001 app && chown -R app:app /app
+USER app
+
 WORKDIR /app/backend
 EXPOSE 8000
 

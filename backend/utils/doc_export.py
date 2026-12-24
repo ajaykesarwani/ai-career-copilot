@@ -19,20 +19,20 @@ from datetime import datetime
 from typing import Optional
 
 from docx import Document
-from docx.shared import Pt, Inches, RGBColor, Cm
+from docx.shared import Pt, Inches, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
-from reportlab.lib.pagesizes import letter, A4
-from reportlab.lib.units import inch, cm
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.units import inch
 from reportlab.lib import colors
 from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, HRFlowable,
-    Table, TableStyle, KeepTogether,
+    Table, TableStyle,
 )
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
+from reportlab.lib.enums import TA_LEFT, TA_CENTER
 
 # ── Default brand colours (overridden by layout accent_color) ─────────────────
 DEFAULT_BRAND   = "6C5CE7"
@@ -519,7 +519,7 @@ def _pdf_two_col_body(story: list, sections: dict, order: list, styles: dict, ac
     tbl = Table([[left_content, right_content]], colWidths=[2.0*inch, 5.0*inch])
     tbl.setStyle(TableStyle([
         ("VALIGN",        (0,0), (-1,-1), "TOP"),
-        ("BACKGROUND",    (0,0), (0,-1),  colors.HexColor(f"#F4F3FF")),
+        ("BACKGROUND",    (0,0), (0,-1),  colors.HexColor("#F4F3FF")),
         ("LEFTPADDING",   (0,0), (0,-1),  8),
         ("RIGHTPADDING",  (0,0), (0,-1),  8),
         ("LEFTPADDING",   (1,0), (1,-1),  12),

@@ -5,7 +5,7 @@ Context-aware career coaching with 4 modes.
 
 from .base import BaseAgent
 from utils.observability import traced
-from utils.guardrails import screen_text, sanitize_for_prompt
+from utils.guardrails import screen_text
 
 SYSTEM_PROMPTS = {
     "general": (

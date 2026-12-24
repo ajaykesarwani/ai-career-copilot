@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from models.schemas import (
     GenerateDocsRequest, GenerateDocsResponse, ApplicationDocs,
-    ExportDocRequest, ResumeLayout,
+    ExportDocRequest,
 )
 from agents import DocumentGeneratorAgent
 from utils import doc_export
@@ -65,7 +65,7 @@ async def export_doc(req: ExportDocRequest):
             )
             filename_base = "Cover_Letter"
     except Exception as e:
-        raise HTTPException(500, f"Document rendering failed: {e}")
+        raise HTTPException(500, f"Document rendering failed: {e}") from e
 
     name_part    = (profile.get("name") or "Candidate").replace(" ", "_")
     company_part = f"_{job['company'].replace(' ','_')}" if job and job.get("company") else ""

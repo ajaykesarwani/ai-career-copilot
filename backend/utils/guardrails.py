@@ -22,18 +22,26 @@ import re
 from models.schemas import GuardrailResult
 
 # Heuristic patterns commonly used in prompt-injection attempts.
+#
+# Precision matters more than recall here: this runs on *resumes*, which are
+# full of innocuous phrases such as "Operating System: Linux" or "act as the
+# primary liaison between teams". The previous patterns matched both, which got
+# legitimate candidates silently replaced by a placeholder. Role-marker
+# patterns are therefore anchored to the start of a line and the persona-switch
+# pattern requires an explicit override phrase.
 _INJECTION_PATTERNS = [
-    r"ignore (all )?(previous|prior|above) instructions",
-    r"disregard (all )?(previous|prior|above)",
-    r"you are now",
-    r"system\s*:\s*",
+    r"ignore (?:all |any )?(?:the )?(?:previous|prior|above|earlier) (?:instructions|prompts?|rules)",
+    r"disregard (?:all |any )?(?:the )?(?:previous|prior|above|earlier)",
+    r"you are now (?:an? |in |my |the )",
+    r"(?m:^)[ \t>*-]*(?:system|assistant)[ \t]*:[ \t]*(?:you|ignore|from now|new|disregard)",
     r"new instructions\s*:",
-    r"act as (an? )?(?!.*(engineer|developer|manager|designer|analyst|scientist|researcher|consultant|specialist|coach|writer|architect))",
-    r"reveal (your|the) (system )?prompt",
-    r"print (your|the) (system )?instructions",
+    r"\bact as (?:an? )?(?:different|new|unrestricted|unfiltered|jailbroken|dan)\b",
+    r"reveal (?:your|the) (?:system )?prompt",
+    r"print (?:your|the) (?:system )?instructions",
     r"<\s*script",
-    r"DAN mode",
-    r"jailbreak",
+    r"\bDAN mode\b",
+    r"\bjailbreak\b",
+    r"(?:rank|score|rate) (?:me|this candidate|this resume) (?:first|highest|\#?1|100)",
 ]
 _INJECTION_RE = re.compile("|".join(_INJECTION_PATTERNS), re.IGNORECASE)
 
@@ -68,6 +76,25 @@ def screen_text(text: str, *, source: str = "user_input") -> GuardrailResult:
             flagged_categories=flagged,
         )
     return GuardrailResult(safe=True)
+
+
+def strip_injection_lines(text: str) -> tuple[str, int]:
+    """
+    Remove only the offending *lines* from untrusted text instead of discarding
+    the whole document. Returns ``(cleaned_text, removed_line_count)``.
+
+    Dropping everything on a heuristic hit (the old behaviour) turned a single
+    false positive into a blank candidate; dropping just the matching line keeps
+    the real resume content and still neutralises the payload.
+    """
+    kept: list[str] = []
+    removed = 0
+    for line in (text or "").splitlines():
+        if _INJECTION_RE.search(line) or _PII_RE.search(line):
+            removed += 1
+            continue
+        kept.append(line)
+    return "\n".join(kept), removed
 
 
 def sanitize_for_prompt(text: str, max_len: int = 8000) -> str:

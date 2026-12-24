@@ -13,7 +13,6 @@ model to transcribe them, the same way a human would read a scanned page.
 from __future__ import annotations
 import io
 import os
-import asyncio
 from pathlib import Path
 
 # Heuristic: if extracted text has fewer than this many non-whitespace

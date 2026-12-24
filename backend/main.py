@@ -1,10 +1,11 @@
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from dotenv import load_dotenv
 
 from routers import profile, jobs, applications, coach, ops, recruiter
@@ -13,6 +14,7 @@ from routers import profile, jobs, applications, coach, ops, recruiter
 # which directory uvicorn is launched from.
 _here = Path(__file__).resolve().parent          # .../backend/
 _dotenv = _here.parent / ".env"                  # .../project-root/.env
+_static_dir = _here / "static"
 if _dotenv.exists():
     load_dotenv(_dotenv)
 else:
@@ -64,6 +66,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Error contract: the SPA reads `detail`, the extension reads `error`. Emit both
+# for every HTTP error so neither client has to guess.
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(_: Request, exc: StarletteHTTPException):
+    message = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail, "error": message},
+        headers=getattr(exc, "headers", None),
+    )
+
 # Routers
 app.include_router(profile.router,      prefix="/api/profile",      tags=["Profile"])
 app.include_router(jobs.router,         prefix="/api/jobs",         tags=["Jobs"])
@@ -77,11 +90,14 @@ async def health():
     return {"status": "ok", "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")}
 
 # Static + favicon (optional)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+# Resolve against this file, not the CWD: `uvicorn backend.main:app` from the repo
+# root used to crash at import with "Directory 'static' does not exist".
+if _static_dir.is_dir():
+    app.mount("/static", StaticFiles(directory=_static_dir), name="static")
 
 @app.get("/favicon.ico", include_in_schema=False)
 async def favicon():
-    return FileResponse(Path("static") / "favicon.ico")
+    return FileResponse(_static_dir / "favicon.ico")
 
 # Built frontend
 frontend_dist = os.path.join(os.path.dirname(__file__), "..", "frontend", "dist")

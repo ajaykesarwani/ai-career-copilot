@@ -11,6 +11,7 @@ can do real relevance matching against a specific job's required skills.
 
 import os
 import re
+import logging
 import asyncio
 import httpx
 from .base import BaseAgent
@@ -67,9 +68,14 @@ class GitHubAgent(BaseAgent):
         repo_objects = self._build_repo_objects(repos, pinned)
 
         # Gemini summary (for profile analysis and bio)
-        summary = await self._generate_summary(
-            username, repos, pinned, languages, readme_text, contributions
-        )
+        try:
+            summary = await asyncio.wait_for(
+                self._generate_summary(username, repos, pinned, languages, readme_text, contributions),
+                timeout=float(os.getenv("GITHUB_SUMMARY_BUDGET_S", "12")),
+            )
+        except Exception as e:  # noqa: BLE001 - repos/languages are the valuable part; the prose is optional
+            logging.getLogger("github").warning("GitHub AI summary skipped (%s: %s)", type(e).__name__, e)
+            summary = ""
 
         return {
             # Flat display strings (backward compat — UI sidebar, merger agent)

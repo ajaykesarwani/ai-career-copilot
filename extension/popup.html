@@ -4,139 +4,34 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Recruiter Match</title>
-    <style>
-      body {
-        width: 360px;
-        margin: 0;
-        padding: 14px;
-        font-family: system-ui, -apple-system, sans-serif;
-        background: #faf9fe;
-        color: #1e1b2e;
-      }
-      h1 {
-        margin: 0 0 8px;
-        font-size: 15px;
-        color: #6c5ce7;
-      }
-      label {
-        display: block;
-        font-size: 11px;
-        font-weight: 600;
-        color: #5b5575;
-        margin: 8px 0 4px;
-      }
-      input, textarea {
-        width: 100%;
-        box-sizing: border-box;
-        border: 1px solid #d9d6ea;
-        border-radius: 6px;
-        padding: 7px 9px;
-        font-size: 12px;
-        font-family: inherit;
-        background: #fff;
-      }
-      textarea {
-        resize: vertical;
-        min-height: 92px;
-      }
-      .row {
-        display: flex;
-        gap: 8px;
-        margin-top: 8px;
-      }
-      button {
-        flex: 1;
-        border: 1px solid #6c5ce7;
-        border-radius: 6px;
-        padding: 7px 10px;
-        font-size: 12px;
-        font-weight: 600;
-        cursor: pointer;
-        background: #6c5ce7;
-        color: #fff;
-      }
-      button.secondary {
-        background: #fff;
-        color: #6c5ce7;
-      }
-      button:disabled {
-        opacity: 0.55;
-        cursor: not-allowed;
-      }
-      #status {
-        margin-top: 8px;
-        font-size: 11px;
-        color: #5b5575;
-      }
-      #status.error {
-        color: #b91c1c;
-      }
-      #results {
-        margin-top: 10px;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-      .card {
-        background: #fff;
-        border: 1px solid #e5e2f2;
-        border-radius: 8px;
-        padding: 9px 10px;
-      }
-      .card-top {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 8px;
-      }
-      .name {
-        font-size: 13px;
-        font-weight: 700;
-      }
-      .meta {
-        font-size: 11px;
-        color: #6b6485;
-      }
-      .score {
-        font-size: 11px;
-        font-weight: 700;
-        padding: 2px 7px;
-        border-radius: 999px;
-        white-space: nowrap;
-      }
-      .score.high { background: #dcfce7; color: #166534; }
-      .score.mid  { background: #fef9c3; color: #854d0e; }
-      .score.low  { background: #fee2e2; color: #991b1b; }
-      .reason {
-        margin: 6px 0 0;
-        font-size: 11.5px;
-        line-height: 1.45;
-        color: #3f3a54;
-      }
-      .file {
-        margin-top: 4px;
-        font-size: 10.5px;
-        color: #7d7698;
-      }
-    </style>
+    <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <h1>✦ Recruiter Match</h1>
 
-    <label for="apiUrl">Backend API Base URL</label>
-    <input id="apiUrl" type="text" value="http://localhost:8000" />
+    <label for="apiUrl">Backend URL</label>
+    <input id="apiUrl" type="url" inputmode="url" spellcheck="false" autocomplete="off" placeholder="https://your-api.example.com" />
 
-    <label for="jdInput">Job Description (selection or page text)</label>
-    <textarea id="jdInput" placeholder="Click 'Grab Page JD' or paste a job description..."></textarea>
+    <label for="jdInput">Job description</label>
+    <textarea id="jdInput" placeholder="Click “Grab from page”, or paste a job description…"></textarea>
 
     <div class="row">
-      <button id="grabBtn" class="secondary" type="button">Grab Page JD</button>
-      <button id="rankBtn" type="button">Find Top 3</button>
+      <button id="grabBtn" class="secondary grow" type="button">Grab from page</button>
+      <div class="narrow">
+        <select id="topN" aria-label="Number of candidates">
+          <option value="3">Top 3</option>
+          <option value="5">Top 5</option>
+          <option value="10">Top 10</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <button id="rankBtn" type="button">Find top 3</button>
     </div>
 
-    <div id="status"></div>
+    <div id="status" role="status" aria-live="polite"></div>
     <div id="results"></div>
 
-    <script type="module" src="dist/popup.js"></script>
+    <script src="dist/popup.js" defer></script>
   </body>
 </html>

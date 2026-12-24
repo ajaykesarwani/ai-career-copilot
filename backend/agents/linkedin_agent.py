@@ -24,7 +24,6 @@ raw input into a clean dict regardless of which tier provided the data.
 from __future__ import annotations
 import os
 import re
-import json
 from .base import BaseAgent
 from utils.observability import traced
 from utils.guardrails import sanitize_for_prompt
@@ -101,7 +100,7 @@ class LinkedInAgent(BaseAgent):
                 skills  = api.get_profile_skills(slug)
                 return profile, skills
             except Exception as e:
-                raise RuntimeError(f"linkedin-api: {e}")
+                raise RuntimeError(f"linkedin-api: {e}") from e
 
         loop = asyncio.get_event_loop()
         profile, skills = await loop.run_in_executor(None, _fetch)
@@ -148,7 +147,6 @@ class LinkedInAgent(BaseAgent):
     async def _fetch_public_profile(self, profile_url: str) -> str:
         """Fetch the public LinkedIn profile page and extract visible text."""
         import httpx
-        import asyncio
 
         # Ensure it's the www.linkedin.com/in/... form
         if "linkedin.com/in/" not in profile_url:

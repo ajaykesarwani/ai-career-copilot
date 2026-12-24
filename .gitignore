@@ -18,6 +18,11 @@ frontend/.vite/
 .env.local
 .env.*.local
 
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.vitest/
+
 # IDE
 .vscode/
 .idea/

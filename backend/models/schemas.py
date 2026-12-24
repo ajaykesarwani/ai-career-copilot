@@ -4,7 +4,7 @@ Shared Pydantic schemas for the AI Career Copilot API.
 
 from __future__ import annotations
 from typing import Optional
-from pydantic import BaseModel, HttpUrl
+from pydantic import BaseModel
 
 
 # ── Profile ──────────────────────────────────────────────────────────────────
@@ -68,6 +68,12 @@ class CandidateProfile(BaseModel):
     strength_score: int = 0
     analysis: str = ""
     extraction_method: str = ""  # "text" | "ocr_vision"
+    # How the fields were produced / what the user should double-check, e.g.
+    # "Parsed by Groq (Gemini quota reached)". Empty when the primary parser succeeded.
+    parse_notice: str = ""
+    # Set by /socials when an enrichment source was slow or unavailable ("GitHub enrichment timed
+    # out; profile unchanged"), so the UI can say so instead of claiming success.
+    enrichment_notice: str = ""
 
 
 class ParseResumeRequest(BaseModel):

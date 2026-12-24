@@ -136,3 +136,24 @@ async def eval_cover_adk(payload: dict):
         heuristic = eval_harness.eval_cover_letter(text)
         heuristic["note"] = f"ADK eval unavailable ({e}); heuristic used."
         return heuristic
+
+
+@router.get("/llm-check")
+async def llm_check():
+    """
+    Live diagnostics for the LLM layer: makes one tiny call to each configured provider and
+    reports the *actual* error (quota / auth / model retired / timeout) instead of leaving
+    you to guess why a fallback did not work. Never returns keys.
+    """
+    import os
+
+    from utils import llm
+
+    providers = {name: await llm.ping(name) for name in ("gemini", "groq")}
+    return {
+        "order": llm.provider_order(),
+        "paused": llm.breaker_state(),
+        "models": {"gemini": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+                   "groq": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")},
+        "providers": providers,
+    }

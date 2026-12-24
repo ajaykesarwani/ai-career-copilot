@@ -1,0 +1,18 @@
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+filterwarnings = ["ignore::FutureWarning"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E9", "F", "B"]
+# `File(...)` / `Depends(...)` in signatures is the FastAPI idiom.
+ignore = ["B008", "B905"]
+
+[tool.ruff.lint.per-file-ignores]
+# Package re-exports and star-imports are intentional.
+"__init__.py" = ["F401", "F403"]

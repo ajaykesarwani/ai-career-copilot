@@ -4,14 +4,19 @@ All specialised agents inherit from this.
 """
 
 import os
-import re
-import json
 import asyncio
+import logging
 from typing import Optional
 import google.generativeai as genai
-from google.api_core.exceptions import ResourceExhausted
+
+log = logging.getLogger("llm")
 
 _configured = False
+
+# Hard ceiling per provider call. Without it a stalled Gemini socket holds a
+# worker thread (and the HTTP request) indefinitely, and the Groq fallback never
+# gets a chance to run.
+LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "30"))
 
 def _ensure_configured():
     global _configured
@@ -40,64 +45,65 @@ async def _call_gemini(
     messages: list[dict],
     max_tokens: int = 1500,
     system: Optional[str] = None,
+    *,
+    json_mode: bool = False,
+    temperature: Optional[float] = None,
 ) -> str:
     model = _get_model(system)
 
-    # Convert OpenAI-style messages to Gemini format
-    # Gemini uses 'user'/'model' roles and a flat conversation
-    gemini_history = []
+    cfg: dict = {"max_output_tokens": max_tokens}
+    if json_mode:
+        cfg["response_mime_type"] = "application/json"
+    if temperature is not None:
+        cfg["temperature"] = temperature
+    generation_config = genai.types.GenerationConfig(**cfg)
 
-    for m in messages:
-        role = "model" if m["role"] == "assistant" else "user"
-        content = m["content"]
+    # Convert OpenAI-style messages to Gemini's user/model roles.
+    history = [
+        {"role": "model" if m["role"] == "assistant" else "user", "parts": [m["content"]]}
+        for m in messages
+    ]
 
-        if role == "user":
-            gemini_history.append({"role": "user", "parts": [content]})
-        else:
-            gemini_history.append({"role": "model", "parts": [content]})
+    # The SDK retries 429/503 *internally* for minutes by default. asyncio.wait_for cannot stop a
+    # worker thread, so with a throttled key every call hung until our timeout while the thread
+    # kept retrying in the background (and piled up). Make the SDK itself fail fast: no hidden
+    # retry (our provider chain does the fallback) and a hard per-request deadline.
+    options = {"retry": None, "timeout": LLM_TIMEOUT_S}
 
-    # If history has items, use chat; otherwise single generate
-    if len(gemini_history) > 1:
-        # Pop last user message to send as the actual prompt
-        chat_history = gemini_history[:-1]
-        last_msg = gemini_history[-1]["parts"][0]
-        chat = model.start_chat(history=chat_history)
-        # Run in executor since Gemini SDK is sync
-        response = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: chat.send_message(
-                last_msg,
-                generation_config=genai.types.GenerationConfig(max_output_tokens=max_tokens)
-            )
-        )
-    else:
-        prompt = gemini_history[0]["parts"][0] if gemini_history else ""
-        response = await asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: model.generate_content(
-                prompt,
-                generation_config=genai.types.GenerationConfig(max_output_tokens=max_tokens)
-            )
-        )
+    def _run():
+        if len(history) > 1:
+            chat = model.start_chat(history=history[:-1])
+            return chat.send_message(history[-1]["parts"][0], generation_config=generation_config, request_options=options)
+        prompt = history[0]["parts"][0] if history else ""
+        return model.generate_content(prompt, generation_config=generation_config, request_options=options)
 
-    return response.text or ""
+    # wait_for is only a backstop now (SDK deadline + slack).
+    response = await asyncio.wait_for(asyncio.to_thread(_run), timeout=LLM_TIMEOUT_S + 5)
+
+    try:
+        return response.text or ""
+    except ValueError as exc:
+        # `.text` raises when the candidate was blocked or had no parts.
+        raise RuntimeError(f"Gemini returned no text (blocked or empty response): {exc}") from exc
 
 
 async def _call_groq(
     messages: list[dict],
     max_tokens: int = 1500,
     system: Optional[str] = None,
+    *,
+    json_mode: bool = False,
+    temperature: Optional[float] = None,
 ) -> str:
     from groq import AsyncGroq
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY environment variable not set")
 
-    # llama-3.1-70b-versatile and llama-3.3-70b-versatile have both been
-    # deprecated by Groq; openai/gpt-oss-120b is the current recommended
-    # general-purpose model (see https://console.groq.com/docs/deprecations).
+    # Groq retires model IDs regularly (https://console.groq.com/docs/deprecations);
+    # override with GROQ_MODEL (e.g. a non-reasoning model such as llama-3.3-70b-versatile).
     model_name = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-    client = AsyncGroq(api_key=api_key)
+    client = AsyncGroq(api_key=api_key, timeout=LLM_TIMEOUT_S)
 
     groq_messages = []
     if system:
@@ -105,16 +111,45 @@ async def _call_groq(
     for m in messages:
         groq_messages.append({"role": m["role"], "content": m["content"]})
 
-    response = await client.chat.completions.create(
-        model=model_name,
-        messages=groq_messages,
-        max_tokens=max_tokens,
-    )
-    return response.choices[0].message.content or ""
+    kwargs: dict = {"model": model_name, "messages": groq_messages, "max_tokens": max_tokens}
+    if temperature is not None:
+        kwargs["temperature"] = temperature
+
+    # gpt-oss models are *reasoning* models: hidden thinking tokens are drawn from
+    # max_tokens. With a small budget (resume parsing asks for ~1100) the model can
+    # spend all of it thinking and return EMPTY content — which previously surfaced
+    # as silently blank form fields. Give it headroom and ask for minimal reasoning.
+    if "gpt-oss" in model_name.lower():
+        kwargs["max_tokens"] = max(max_tokens * 3, 3000)
+        kwargs["extra_body"] = {"reasoning_effort": "low"}
+    if json_mode:
+        # json_object mode needs the prompt to mention JSON (all our prompts do).
+        kwargs["response_format"] = {"type": "json_object"}
+
+    try:
+        response = await client.chat.completions.create(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        # Some models reject response_format / extra_body with HTTP 400 — retry plain once.
+        if getattr(exc, "status_code", None) == 400 and ("response_format" in kwargs or "extra_body" in kwargs):
+            log.warning("Groq rejected json/reasoning options for %s (%s); retrying plain", model_name, exc)
+            kwargs.pop("response_format", None)
+            kwargs.pop("extra_body", None)
+            response = await client.chat.completions.create(**kwargs)
+        else:
+            raise
+
+    choice = response.choices[0]
+    text = choice.message.content or ""
+    if not text.strip():
+        raise RuntimeError(
+            f"Groq model {model_name} returned empty content (finish_reason={choice.finish_reason}). "
+            "If this is a reasoning model, raise the token budget or set GROQ_MODEL to a non-reasoning model."
+        )
+    return text
 
 
 class BaseAgent:
-    """Shared async Gemini wrapper with JSON helper."""
+    """Shared async LLM wrapper (Gemini → Groq, see utils/llm.py) with a JSON helper."""
 
     name: str = "BaseAgent"
     system: str = "You are a helpful AI assistant."
@@ -125,35 +160,36 @@ class BaseAgent:
         *,
         max_tokens: int = 1500,
         system: Optional[str] = None,
+        json_mode: bool = False,
     ) -> str:
-        sys_prompt = system or self.system
+        from utils import llm
+
+        text, _provider = await llm.complete(
+            messages, system=system or self.system, max_tokens=max_tokens, json_mode=json_mode
+        )
+        return text
+
+    async def call_json(self, messages: list[dict], *, strict: bool = False, **kwargs) -> dict:
+        """
+        Call the model and parse a JSON object. A provider whose reply is empty or not
+        JSON is skipped in favour of the next one.
+
+        ``strict=False`` (legacy behaviour): if providers answered but nothing was
+        parseable, return ``{}``. ``strict=True``: raise instead, so callers can run
+        their own fallback rather than silently showing blank data.
+        """
+        from utils import llm
 
         try:
-            return await _call_gemini(messages, max_tokens=max_tokens, system=sys_prompt)
-        except ResourceExhausted as e:
-            # Gemini quota exceeded -> fall back to Groq if available
-            if os.getenv("GROQ_API_KEY"):
-                return await _call_groq(messages, max_tokens=max_tokens, system=sys_prompt)
-            raise e
-        except RuntimeError as e:
-            # GEMINI_API_KEY missing -> try Groq
-            if "GEMINI_API_KEY" in str(e) and os.getenv("GROQ_API_KEY"):
-                return await _call_groq(messages, max_tokens=max_tokens, system=sys_prompt)
-            raise e
-
-    async def call_json(self, messages: list[dict], **kwargs) -> dict:
-        """Call Gemini and parse JSON from the response."""
-        raw = await self.call(messages, **kwargs)
-        # Strip markdown fences if present
-        cleaned = re.sub(r"```(?:json)?|```", "", raw).strip()
-        try:
-            return json.loads(cleaned)
-        except json.JSONDecodeError:
-            # Best-effort: extract first {...} or [...] block
-            m = re.search(r"(\{.*\}|\[.*\])", cleaned, re.DOTALL)
-            if m:
-                try:
-                    return json.loads(m.group())
-                except Exception:
-                    pass
-            return {}
+            data, _provider = await llm.complete_json(
+                messages,
+                system=kwargs.get("system") or self.system,
+                max_tokens=kwargs.get("max_tokens", 1500),
+                validate=lambda d: isinstance(d, dict) and bool(d),
+            )
+            return data
+        except llm.LLMUnavailable as exc:
+            if exc.unparseable_only and not strict:
+                log.warning("%s: model output was not valid JSON (%s)", self.name, exc)
+                return {}
+            raise

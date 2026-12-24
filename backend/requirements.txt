@@ -20,3 +20,4 @@ typing-extensions>=4.0.0
 linkedin-api==2.3.1
 groq==1.2.0
 mcp==1.28.1
+numpy>=1.26

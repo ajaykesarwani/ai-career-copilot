@@ -28,6 +28,7 @@ const initialState = {
     strength_score: 0,
     analysis: '',
     extraction_method: '',
+    parse_notice: '',
   },
 
   // onboarding step 0-4

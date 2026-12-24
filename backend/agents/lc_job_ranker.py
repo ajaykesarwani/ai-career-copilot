@@ -22,13 +22,11 @@ from __future__ import annotations
 import os
 import json
 import uuid
-import asyncio
 from typing import Annotated
 from typing_extensions import TypedDict
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.messages.ai import AIMessage
-from langchain_core.messages.tool import ToolMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import ToolNode
 from langgraph.graph import StateGraph, START, END
@@ -129,7 +127,7 @@ def build_lc_job_ranker() -> object:
 
     def node_ranker(state: JobRankerState) -> dict:
         """Invoke the LLM — it decides whether to call tools or produce final output."""
-        from langchain_core.messages import SystemMessage, HumanMessage
+        from langchain_core.messages import HumanMessage
 
         profile = state["profile"]
         prefs   = state["preferences"]

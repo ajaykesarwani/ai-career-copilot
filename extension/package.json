@@ -1,8 +1,20 @@
 {
   "name": "recruiter-match-extension",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
+  "type": "module",
+  "description": "Manifest V3 Chrome extension: grab a job description from the active tab and rank uploaded candidates via the shared recruiter API.",
   "scripts": {
-    "build": "tsc"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run typecheck && node build.mjs",
+    "watch": "node build.mjs --watch"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.280",
+    "esbuild": "^0.24.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
   }
 }

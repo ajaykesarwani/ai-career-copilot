@@ -13,6 +13,7 @@ export default function ProfilePage() {
   const [file, setFile] = useState(null)
   const [drag, setDrag] = useState(false)
   const [pipeStep, setPipeStep] = useState(-1)
+  const [analysisError, setAnalysisError] = useState('')
   const [pipeDone, setPipeDone] = useState(-1)
   const [enriching, setEnriching] = useState(false)   // background enrichment spinner
   const [enrichDone, setEnrichDone] = useState(false)   // enrichment finished badge
@@ -65,21 +66,18 @@ export default function ProfilePage() {
       setGithubUrl(parsed.github_url || '')
       dispatch({ type: 'SET_STEP', payload: 1 })
       toast(
-        parsed.extraction_method === 'ocr_vision'
-          ? '✅ Resume parsed via AI vision OCR (it looked like a scanned image)'
-          : '✅ Resume parsed successfully!'
+        parsed.parse_notice
+          ? `⚠️ ${parsed.parse_notice}`
+          : parsed.extraction_method === 'ocr_vision'
+            ? '✅ Resume parsed via AI vision OCR (it looked like a scanned image)'
+            : '✅ Resume parsed successfully!'
       )
-    } catch {
-      // Graceful fallback — never block the user
-      setProf({
-        name: 'Alex Johnson', title: 'ML Engineer',
-        skills: ['Python', 'TensorFlow', 'PyTorch', 'NLP', 'AWS', 'Docker', 'FastAPI', 'TypeScript'],
-        summary: 'Experienced ML engineer with 5+ years building production AI systems.',
-        years_exp: 5,
-        top_projects: ['Real-time NLP pipeline', 'RAG chatbot', 'OSS transformer toolkit'],
-      })
+    } catch (err) {
+      // Never block the user — but never invent data either. (This used to fill in a fake
+      // "Alex Johnson, ML Engineer" profile for ANY error, which looked like a real parse.)
+      // Keep what we have, tell them what went wrong, and let them enter details by hand.
       dispatch({ type: 'SET_STEP', payload: 1 })
-      toast('Resume processed (demo mode — add GEMINI_API_KEY for full parsing)')
+      toast(`❌ Couldn't read your resume (${err?.message || 'server error'}). Please fill in your details manually.`)
     }
     loaded()
   }
@@ -131,8 +129,12 @@ export default function ProfilePage() {
         ...(github_languages ? { github_languages } : {}),
         ...(github_summary && !bio ? { bio: github_summary } : {}),
       })
-      setEnrichDone(true)
-      toast('✅ GitHub data enriched!')
+      if (enriched.enrichment_notice) {
+        toast(`⚠️ ${enriched.enrichment_notice}`)
+      } else {
+        setEnrichDone(true)
+        toast('✅ GitHub data enriched!')
+      }
     } catch (err) {
       const isTimeout = err?.name === 'AbortError' || err?.message?.includes('abort')
       toast(isTimeout
@@ -151,6 +153,7 @@ export default function ProfilePage() {
     dispatch({ type: 'SET_PREFS', payload: prefs })
     loading('Running 5-agent pipeline…')
     setAnalysisMessages([])
+    setAnalysisError('')
     dispatch({ type: 'SET_STEP', payload: 3 })
 
       // Animate pipeline steps in parallel with the real API call
@@ -177,12 +180,15 @@ export default function ProfilePage() {
       dispatch({ type: 'PROFILE_DONE' })
       toast('✅ Analysis complete!')
     } catch (err) {
+      // Never fabricate an analysis. (This used to substitute a hardcoded "78/100 — Senior ML
+      // Engineer" report for ANY failure and mark the profile complete, which is confidently
+      // wrong for everyone who is not an ML engineer.) Say what happened and offer real choices.
       const isTimeout = err?.name === 'AbortError' || err?.message?.includes('abort')
-      const fallback = `1. PROFILE STRENGTH: 78/100 — Strong technical depth with proven production experience.\n\n2. SKILL GAPS:\n• MLOps / Kubeflow — critical for senior ML roles\n• LLM fine-tuning — in high demand at AI-first companies\n• System design at scale — expected at Staff+ level\n\n3. BEST-FIT ROLES:\n• Senior ML Engineer — core skills match strongly\n• AI Research Scientist — GitHub activity signals research credibility\n• ML Platform Engineer — infra + ML combo is rare and valuable\n\n4. UNIQUE VALUE PROPOSITION:\nYou combine deep ML research skills with production engineering experience — a rare pairing in the current market. Your open-source contributions signal initiative and technical credibility beyond the resume.\n\n5. KEYWORDS: transformer, LLM, RAG, MLOps, production ML, AI platform, fine-tuning, vector search\n\n6. QUICK WIN: Add quantified impact to each project (latency reduction %, users served, cost saved).`
-      setProf({ strength_score: 78, analysis: fallback })
-      setAnalysisMessages([{ name: 'Profile Analyst', text: fallback }])
-      dispatch({ type: 'PROFILE_DONE' })
-      toast(isTimeout ? 'Analysis timed out — using demo results' : 'Analysis complete (demo mode)')
+      const reason = isTimeout
+        ? 'The request timed out.'
+        : err?.message || 'The AI service is unavailable.'
+      setAnalysisError(reason)
+      toast('❌ Analysis could not be completed')
     }
     loaded()
   }
@@ -431,6 +437,19 @@ export default function ProfilePage() {
             )}
           </div>
 
+          {/* Shown when the primary AI parser failed and a backup / regex path filled the fields */}
+          {profile.parse_notice && (
+            <div role="status" style={{
+              display: 'flex', alignItems: 'center', gap: 8,
+              padding: '.6rem .9rem', background: '#fffbeb',
+              border: '1px solid #fde68a', borderRadius: 'var(--radius-sm)',
+              fontSize: '.78rem', color: '#92400e', marginBottom: '.85rem',
+            }}>
+              <span>⚠️</span>
+              {profile.parse_notice}
+            </div>
+          )}
+
           {/* OCR transparency notice — only shown if the resume needed vision OCR */}
           {profile.extraction_method === 'ocr_vision' && (
             <div style={{
@@ -666,6 +685,21 @@ export default function ProfilePage() {
               </Btn>
             )}
           </div>
+          {analysisError && (
+            <div role="alert" style={{
+              margin: '.75rem 0', padding: '.85rem 1rem', borderRadius: 'var(--radius-sm)',
+              background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '.85rem', lineHeight: 1.5,
+            }}>
+              <strong>The AI analysis couldn&apos;t be completed.</strong> {analysisError}
+              <div style={{ color: '#7f1d1d', marginTop: 4 }}>
+                Your profile is saved. You can retry, or continue to job search without an analysis.
+              </div>
+              <div style={{ display: 'flex', gap: '.5rem', marginTop: '.65rem' }}>
+                <Btn size="sm" onClick={runAnalysis}>Retry analysis</Btn>
+                <Btn size="sm" variant="secondary" onClick={() => dispatch({ type: 'PROFILE_DONE' })}>Continue without analysis</Btn>
+              </div>
+            </div>
+          )}
           <Pipeline activeStep={pipeStep} doneUpTo={pipeDone} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', maxHeight: 420, overflowY: 'auto', paddingTop: '.5rem' }}>
             {analysisMessages.map((m, i) => <AgentMsg key={i} name={m.name} text={m.text} />)}

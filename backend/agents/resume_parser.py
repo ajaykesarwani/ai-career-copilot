@@ -3,9 +3,19 @@ Agent 1 — Resume Parser
 Extracts structured candidate data (including contact info) from raw resume text.
 """
 
+import re
+
 from .base import BaseAgent
 from utils.observability import traced
 from utils.guardrails import sanitize_for_prompt
+
+
+def _safe_int(value) -> int:
+    """LLMs return "5+", "about 7 years" or 5.5; ``int()`` on those aborts the whole parse."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return max(0, int(value))
+    m = re.search(r"\d+", str(value or ""))
+    return int(m.group()) if m else 0
 
 
 class ResumeParserAgent(BaseAgent):
@@ -53,14 +63,16 @@ Be accurate. Never invent contact details that are not literally present in the 
 if a field is missing, return an empty string for it (the application will insert a
 clearly-labelled placeholder later). Return ONLY JSON."""
 
-        data = await self.call_json([{"role": "user", "content": prompt}], max_tokens=1100)
+        # strict: if no provider returns parseable JSON, raise so the caller's fallback
+        # chain runs — never hand the UI a silently blank profile.
+        data = await self.call_json([{"role": "user", "content": prompt}], max_tokens=1100, strict=True)
 
         return {
             "name": data.get("name", ""),
             "title": data.get("title", ""),
             "summary": data.get("summary", ""),
             "skills": data.get("skills", []),
-            "years_exp": int(data.get("years_exp", 0) or 0),
+            "years_exp": _safe_int(data.get("years_exp")),
             "top_projects": data.get("top_projects", []),
             "education": data.get("education", ""),
             "certifications": data.get("certifications", []),
@@ -69,4 +81,7 @@ clearly-labelled placeholder later). Return ONLY JSON."""
             "location": data.get("location", ""),
             "address": data.get("address", ""),
             "linkedin_url": data.get("linkedin_url", ""),
+            # Requested in the prompt above but previously dropped here, so the
+            # GitHub field added in 0317949 never reached callers.
+            "github_url": data.get("github_url", ""),
         }

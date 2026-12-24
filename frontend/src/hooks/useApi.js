@@ -17,6 +17,27 @@ function withTimeout(fetchPromise, controller, ms) {
   return fetchPromise.finally(() => clearTimeout(timer))
 }
 
+// Recruiter endpoints: abortable (caller's signal + timeout) and with readable errors.
+// FastAPI returns `detail` as a string, or as an array of {msg} objects for validation errors (422).
+function recruiterFetch(path, init, timeoutMs, externalSignal) {
+  const controller = new AbortController()
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort()
+    else externalSignal.addEventListener('abort', () => controller.abort(), { once: true })
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  return fetch(`${BASE}${path}`, { ...init, signal: controller.signal })
+    .then(async (res) => {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        const detail = Array.isArray(body.detail) ? body.detail.map((d) => d.msg).join('; ') : body.detail
+        throw new Error(body.error || detail || res.statusText || `HTTP ${res.status}`)
+      }
+      return res.json()
+    })
+    .finally(() => clearTimeout(timer))
+}
+
 async function request(path, options = {}, timeoutMs = 30_000) {
   const controller = new AbortController()
   const fetchPromise = fetch(`${BASE}${path}`, {
@@ -47,12 +68,13 @@ export const api = {
       .then(r => r.ok ? r.json() : r.json().then(e => Promise.reject(new Error(e.detail))))
   },
 
-  // 45 second timeout — GitHub REST + GraphQL + LinkedIn + LLM structuring can be slow
+  // Client timeouts sit ABOVE the backend's own budgets (socials 40 s, analyse 80 s): the server
+  // always answers first — with a result, a notice, or a clear 503 — instead of the browser aborting.
   enrichSocials: (body) =>
-    request('/profile/socials', { method: 'POST', body: JSON.stringify(body) }, 45_000),
+    request('/profile/socials', { method: 'POST', body: JSON.stringify(body) }, 75_000),
 
   analyseProfile: (body) =>
-    request('/profile/analyse', { method: 'POST', body: JSON.stringify(body) }, 60_000),
+    request('/profile/analyse', { method: 'POST', body: JSON.stringify(body) }, 100_000),
 
   // Jobs
   searchJobs: (body) =>
@@ -94,45 +116,32 @@ export const api = {
     request('/coach/chat', { method: 'POST', body: JSON.stringify(body) }, 30_000),
 
   // Recruiter
-  uploadRecruiterResumes: (files) => {
+  // `mode`: 'replace' swaps the server-side pool, 'append' merges into it (deduplicated).
+  uploadRecruiterResumes: async (files, { mode = 'replace', signal } = {}) => {
     const form = new FormData()
-    for (const file of files) {
-      form.append('files', file)
-    }
-    const controller = new AbortController()
-    const fetchPromise = fetch(`${BASE}/recruiter/upload`, {
-      method: 'POST',
-      body: form,
-      signal: controller.signal,
-    })
-    return withTimeout(fetchPromise, controller, 300_000)
-      .then(async (r) => {
-        if (!r.ok) {
-          const err = await r.json().catch(() => ({ error: r.statusText }))
-          throw new Error(err.error || err.detail || `HTTP ${r.status}`)
-        }
-        return r.json()
-      })
+    for (const file of files) form.append('files', file)
+    return recruiterFetch(`/recruiter/upload?mode=${mode}`, { method: 'POST', body: form }, 300_000, signal)
   },
+
+  getRecruiterPool: (signal) => recruiterFetch('/recruiter/pool', {}, 15_000, signal),
+
+  clearRecruiterPool: () => recruiterFetch('/recruiter/pool', { method: 'DELETE' }, 15_000),
 
   clarifyRecruiterQuery: (query) =>
     request('/recruiter/clarify', { method: 'POST', body: JSON.stringify({ query }) }, 45_000),
 
-  rankRecruiterCandidates: async (query, top_n = 10, mode = 'query', ranker_mode = 'llm') => {
-    const controller = new AbortController()
-    const fetchPromise = fetch(`${BASE}/recruiter/rank`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, top_n, mode, ranker_mode }),
-      signal: controller.signal,
-    })
-    const res = await withTimeout(fetchPromise, controller, 90_000)
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: res.statusText }))
-      throw new Error(err.error || err.detail || `HTTP ${res.status}`)
-    }
-    return res.json()
-  },
+  // Pass an AbortSignal so a newer search can cancel an older one (no stale results overwriting fresh ones).
+  rankRecruiterCandidates: ({ query, topN = 10, mode = 'query', rankerMode = 'llm', minYears = 0, mustHave = [], signal }) =>
+    recruiterFetch(
+      '/recruiter/rank',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, top_n: topN, mode, ranker_mode: rankerMode, min_years: minYears, must_have: mustHave }),
+      },
+      90_000,
+      signal,
+    ),
 
   // Coach streaming — returns an async generator of text chunks
   coachStream: async function* (body) {

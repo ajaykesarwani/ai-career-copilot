@@ -1,15 +1,30 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { Card, Btn, Input, Textarea, Select, Tabs } from '../components/UI.jsx'
 import { api } from '../hooks/useApi.js'
+import { describeFunnel, parseSkillList, resultsToCsv, scoreTone } from '../lib/recruiterUtils.js'
 
-function scoreBadgeStyle(score) {
-  if (score >= 80) {
-    return { bg: '#dcfce7', color: '#166534', border: '#86efac' }
+function Chip({ children, tone = 'neutral', title }) {
+  const tones = {
+    neutral: { background: 'var(--surface-2)', color: 'var(--brand)', border: '1px solid var(--border-2)' },
+    match: { background: '#dcfce7', color: '#166534', border: '1px solid #86efac' },
+    weak: { background: '#fef9c3', color: '#854d0e', border: '1px solid #fde047' },
+    miss: { background: '#fff', color: '#991b1b', border: '1px dashed #fca5a5' },
   }
-  if (score >= 60) {
-    return { bg: '#fef9c3', color: '#854d0e', border: '#fde047' }
-  }
-  return { bg: '#fee2e2', color: '#991b1b', border: '#fca5a5' }
+  return (
+    <span title={title} style={{ fontSize: '.7rem', padding: '2px 8px', borderRadius: 20, ...tones[tone] }}>
+      {children}
+    </span>
+  )
+}
+
+function downloadCsv(results) {
+  const blob = new Blob([resultsToCsv(results)], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `ranked-candidates-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  URL.revokeObjectURL(url)
 }
 
 export default function RecruiterSearch() {
@@ -21,6 +36,12 @@ export default function RecruiterSearch() {
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
   const [dragOver, setDragOver] = useState(false)
+  const [showUploader, setShowUploader] = useState(false) // add-more-resumes dropzone while a pool exists
+  const [appendMode, setAppendMode] = useState(true)
+  const rankAbort = useRef(null)
+  const [minYears, setMinYears] = useState('')
+  const [mustHaveText, setMustHaveText] = useState('')
+  const [requirements, setRequirements] = useState(null)
 
   const [mode, setMode] = useState('query') // 'query' | 'jd'
   const [rankerMode, setRankerMode] = useState('llm') // 'llm' | 'hybrid_no_llm'
@@ -35,6 +56,20 @@ export default function RecruiterSearch() {
   const [ranking, setRanking] = useState(false)
   const [results, setResults] = useState([])
   const [rankMeta, setRankMeta] = useState(null)
+
+  // The server keeps the pool across page refreshes; restore it instead of pretending it's gone.
+  useEffect(() => {
+    const ctrl = new AbortController()
+    api.getRecruiterPool(ctrl.signal)
+      .then((pool) => {
+        if (pool.count > 0) {
+          setCandidates(pool.candidates || [])
+          setUploadStats({ rawCount: pool.count, uniqueCount: pool.count, duplicatesMerged: 0, errors: [], restored: true })
+        }
+      })
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [])
 
   const resetAll = () => {
     setSelectedFiles([])
@@ -53,6 +88,12 @@ export default function RecruiterSearch() {
     setRanking(false)
     setResults([])
     setRankMeta(null)
+    setShowUploader(false)
+    setAppendMode(true)
+    setMinYears('')
+    setMustHaveText('')
+    setRequirements(null)
+    rankAbort.current?.abort()
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
@@ -80,12 +121,17 @@ export default function RecruiterSearch() {
     setAnswerText('')
     setEnhancedQuery('')
     try {
-      const data = await api.uploadRecruiterResumes(selectedFiles)
+      const mode = appendMode && candidates.length > 0 ? 'append' : 'replace'
+      const data = await api.uploadRecruiterResumes(selectedFiles, { mode })
       setCandidates(data.candidates || [])
+      setSelectedFiles([])
+      setShowUploader(false)
+      if (fileInputRef.current) fileInputRef.current.value = ''
       setUploadStats({
         rawCount: data.raw_count ?? (data.candidates || []).length,
         uniqueCount: data.count ?? (data.candidates || []).length,
         duplicatesMerged: data.duplicates_merged ?? 0,
+        errors: Array.isArray(data.errors) ? data.errors : [],
       })
     } catch (e) {
       setUploadError(e.message || 'Upload failed. Please try again.')
@@ -95,21 +141,34 @@ export default function RecruiterSearch() {
   }
 
   const runRank = async (finalQuery, rankMode = mode, engine = rankerMode) => {
+    // A newer search cancels the older one, so a slow earlier response can never overwrite fresher results.
+    rankAbort.current?.abort()
+    const ctrl = new AbortController()
+    rankAbort.current = ctrl
     setRanking(true)
     setSearchError('')
     try {
-      const data = await api.rankRecruiterCandidates(finalQuery, Number(topN) || 10, rankMode, engine)
-      if (Array.isArray(data)) {
-        setResults(data)
-        setRankMeta(null)
-      } else {
-        setResults(Array.isArray(data.results) ? data.results : [])
-        setRankMeta(data.meta || null)
-      }
+      const data = await api.rankRecruiterCandidates({
+        query: finalQuery,
+        topN: Number(topN) || 10,
+        mode: rankMode,
+        rankerMode: engine,
+        minYears: Math.max(0, parseInt(minYears, 10) || 0),
+        mustHave: parseSkillList(mustHaveText),
+        signal: ctrl.signal,
+      })
+      if (ctrl.signal.aborted) return
+      setResults(Array.isArray(data.results) ? data.results : [])
+      setRankMeta(data.meta || null)
+      setRequirements(data.requirements || null)
     } catch (e) {
-      setSearchError(e.message || 'AI ranking failed. Try again.')
+      if (e.name === 'AbortError' && rankAbort.current !== ctrl) return // superseded, not an error
+      setSearchError(e.name === 'AbortError' ? 'The request timed out. Try again.' : e.message || 'AI ranking failed. Try again.')
     } finally {
-      setRanking(false)
+      if (rankAbort.current === ctrl) {
+        setRanking(false)
+        rankAbort.current = null
+      }
     }
   }
 
@@ -177,20 +236,50 @@ export default function RecruiterSearch() {
           {candidates.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '.6rem', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '.85rem', fontWeight: 600, color: '#166534' }}>
-                ✅ {candidates.length} unique resume{candidates.length === 1 ? '' : 's'} loaded
+                ✅ {candidates.length} unique resume{candidates.length === 1 ? '' : 's'} {uploadStats?.restored ? 'restored from your last session' : 'loaded'}
                 {uploadStats?.duplicatesMerged > 0
                   ? ` (${uploadStats.duplicatesMerged} duplicate${uploadStats.duplicatesMerged === 1 ? '' : 's'} merged from ${uploadStats.rawCount})`
                   : ''}
               </span>
-              <Btn variant="secondary" size="sm" onClick={resetAll} disabled={isBusy || uploading}>
-                Upload New Resumes
+              <Btn variant="secondary" size="sm" onClick={() => setShowUploader((v) => !v)} disabled={isBusy || uploading}>
+                {showUploader ? 'Cancel' : 'Add more resumes'}
+              </Btn>
+              <Btn variant="secondary" size="sm" onClick={async () => { await api.clearRecruiterPool().catch(() => {}); resetAll() }} disabled={isBusy || uploading}>
+                Clear &amp; start over
               </Btn>
             </div>
           )}
         </div>
 
-        {candidates.length === 0 && (
+        {uploadStats?.errors?.length > 0 && (
+          <div
+            role="alert"
+            style={{
+              margin: '0 0 .75rem', padding: '.6rem .85rem', fontSize: '.8rem', lineHeight: 1.5,
+              borderRadius: 'var(--radius-sm)', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e',
+            }}
+          >
+            <strong>
+              {uploadStats.errors.length} file{uploadStats.errors.length === 1 ? ' was' : 's were'} skipped:
+            </strong>
+            <ul style={{ margin: '.3rem 0 0', paddingLeft: '1.1rem' }}>
+              {uploadStats.errors.map((e) => (
+                <li key={e.filename}>
+                  <code>{e.filename}</code> — {e.error}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {(candidates.length === 0 || showUploader) && (
           <>
+            {candidates.length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '.8rem', color: 'var(--text-2)', marginBottom: '.6rem' }}>
+                <input type="checkbox" checked={appendMode} onChange={(e) => setAppendMode(e.target.checked)} />
+                Add to the {candidates.length} loaded resume{candidates.length === 1 ? '' : 's'} (duplicates are merged) instead of replacing them
+              </label>
+            )}
             <div
               onClick={() => fileInputRef.current?.click()}
               onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
@@ -305,6 +394,26 @@ export default function RecruiterSearch() {
           )}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '.75rem', marginTop: '.85rem' }}>
+            <Input
+              label="Must-have skills (optional)"
+              placeholder="e.g. TypeScript, Kubernetes"
+              value={mustHaveText}
+              onChange={(e) => setMustHaveText(e.target.value)}
+              style={{ width: 250 }}
+            />
+            <Input
+              label="Min. years"
+              type="number"
+              min="0"
+              max="50"
+              placeholder="any"
+              value={minYears}
+              onChange={(e) => setMinYears(e.target.value)}
+              style={{ width: 90 }}
+            />
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '.75rem', marginTop: '.85rem' }}>
             <Select
               label="Show top:"
               value={topN}
@@ -344,13 +453,13 @@ export default function RecruiterSearch() {
           )}
 
           {ranking && (
-            <div style={{ marginTop: '.75rem', fontSize: '.84rem', color: 'var(--brand)', fontWeight: 500 }}>
+            <div role="status" aria-live="polite" style={{ marginTop: '.75rem', fontSize: '.84rem', color: 'var(--brand)', fontWeight: 500 }}>
               Analyzing {candidates.length} candidate{candidates.length === 1 ? '' : 's'} semantically…
             </div>
           )}
 
           {searchError && (
-            <div style={{ marginTop: '.75rem', fontSize: '.82rem', color: 'var(--danger)' }}>
+            <div role="alert" style={{ marginTop: '.75rem', fontSize: '.82rem', color: 'var(--danger)' }}>
               {searchError}
             </div>
           )}
@@ -417,21 +526,43 @@ export default function RecruiterSearch() {
                 3. Top {results.length} Ranked Candidate{results.length === 1 ? '' : 's'}
               </div>
               {rankMeta && (
-                <div style={{ fontSize: '.74rem', color: 'var(--text-3)', marginTop: 2 }}>
-                  Indexed {rankMeta.total_indexed} → Pre-filtered {rankMeta.pre_filtered} → Reranked {rankMeta.reranked}
-                  {' · '}{(rankMeta.latency_ms / 1000).toFixed(1)}s
-                  {' · '}{rankMeta.provider}
+                <div style={{ fontSize: '.74rem', color: 'var(--text-3)', marginTop: 2 }}>{describeFunnel(rankMeta)}</div>
+              )}
+              {rankMeta?.degraded && (
+                <div role="status" style={{ fontSize: '.74rem', color: '#92400e', marginTop: 2 }}>
+                  AI reranking was unavailable, so these results use keyword + semantic matching only.
+                </div>
+              )}
+              {rankMeta?.partial && (
+                <div role="status" style={{ fontSize: '.74rem', color: '#92400e', marginTop: 2 }}>
+                  AI reranking failed for part of the shortlist; some candidates are ordered by retrieval signals only.
                 </div>
               )}
             </div>
-            <Btn variant="secondary" size="sm" onClick={resetAll} disabled={isBusy}>
-              Upload New Resumes
-            </Btn>
+            <div style={{ display: 'flex', gap: '.5rem' }}>
+              <Btn variant="secondary" size="sm" onClick={() => downloadCsv(results)}>
+                Export CSV
+              </Btn>
+              <Btn variant="secondary" size="sm" onClick={() => { setResults([]); setShowUploader(true) }} disabled={isBusy}>
+                Add more resumes
+              </Btn>
+            </div>
           </div>
+
+          {requirements && (requirements.must_have?.length > 0 || requirements.nice_to_have?.length > 0 || requirements.min_years > 0) && (
+            <div style={{ marginBottom: '1rem', padding: '.65rem .85rem', borderRadius: 'var(--radius-sm)', background: 'var(--surface-2)', border: '1px solid var(--border-2)', fontSize: '.78rem', color: 'var(--text-2)' }}>
+              <strong>Understood requirements</strong>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6, alignItems: 'center' }}>
+                {requirements.must_have?.map((t) => <Chip key={`m-${t}`} tone="neutral">{t}</Chip>)}
+                {requirements.nice_to_have?.map((t) => <Chip key={`n-${t}`} tone="weak" title="nice to have">{t} (nice)</Chip>)}
+                {requirements.min_years > 0 && <span>· {requirements.min_years}+ years</span>}
+              </div>
+            </div>
+          )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '.85rem' }}>
             {results.map((c, idx) => {
-              const badge = scoreBadgeStyle(c.score)
+              const badge = scoreTone(c.score)
               return (
                 <div
                   key={c.id}
@@ -457,8 +588,14 @@ export default function RecruiterSearch() {
                         </span>
                       </div>
                       <div style={{ fontSize: '.8rem', color: 'var(--text-2)', marginTop: 3 }}>
-                        {c.title || 'Role not detected'}{c.years_exp ? ` · ${c.years_exp} years exp.` : ''}
+                        {c.title || 'Role not detected'}{c.years_exp ? ` · ${c.years_exp} years exp.` : ''}{c.location ? ` · ${c.location}` : ''}
                       </div>
+                      {(c.email || c.linkedin_url) && (
+                        <div style={{ fontSize: '.76rem', marginTop: 3, display: 'flex', gap: '.75rem', flexWrap: 'wrap' }}>
+                          {c.email && <a href={`mailto:${c.email}`} style={{ color: 'var(--brand)' }}>✉ {c.email}</a>}
+                          {c.linkedin_url && /^https?:\/\//i.test(c.linkedin_url) && <a href={c.linkedin_url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--brand)' }}>in LinkedIn</a>}
+                        </div>
+                      )}
                       {(c.source_files?.length > 0 || c.source_file) && (
                         <div style={{ fontSize: '.74rem', color: 'var(--text-3)', marginTop: 2 }}>
                           📄 {(c.source_files?.length > 0 ? c.source_files : [c.source_file]).join(' · ')}
@@ -475,7 +612,9 @@ export default function RecruiterSearch() {
                       color: badge.color,
                       border: `1px solid ${badge.border}`,
                       whiteSpace: 'nowrap',
-                    }}>
+                    }}
+                      title={c.llm_score != null ? `AI judgement ${c.llm_score} · match signals ${c.retrieval_score}` : `Match signals ${c.retrieval_score ?? c.score}`}
+                    >
                       {c.score} / 100
                     </div>
                   </div>
@@ -487,6 +626,24 @@ export default function RecruiterSearch() {
                     }}>
                       {c.reasoning}
                     </p>
+                  )}
+
+                  {(c.strengths?.length > 0 || c.gaps?.length > 0) && (
+                    <div style={{ display: 'flex', gap: '1.25rem', flexWrap: 'wrap', marginTop: '.55rem', fontSize: '.78rem', lineHeight: 1.5 }}>
+                      {c.strengths?.length > 0 && <div style={{ color: '#166534' }}>{c.strengths.map((t) => <div key={t}>＋ {t}</div>)}</div>}
+                      {c.gaps?.length > 0 && <div style={{ color: '#991b1b' }}>{c.gaps.map((t) => <div key={t}>－ {t}</div>)}</div>}
+                    </div>
+                  )}
+
+                  {(c.matched_skills?.length > 0 || c.missing_skills?.length > 0) && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: '.65rem' }} aria-label="Skill match">
+                      {c.matched_skills?.map((t) => (
+                        c.claimed_only_skills?.includes(t)
+                          ? <Chip key={`w-${t}`} tone="weak" title="Listed in skills, but not demonstrated in role or projects">{t} · listed only</Chip>
+                          : <Chip key={`g-${t}`} tone="match" title="Demonstrated in role or projects">✓ {t}</Chip>
+                      ))}
+                      {c.missing_skills?.map((t) => <Chip key={`x-${t}`} tone="miss" title="Required but not found">✗ {t}</Chip>)}
+                    </div>
                   )}
 
                   {c.skills?.length > 0 && (
