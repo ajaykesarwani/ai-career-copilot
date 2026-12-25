@@ -1,6 +1,6 @@
 # ✦ AI Career Copilot
 
-A fully-featured multi-agent AI career assistant — FastAPI + React + **Gemini 2.5 Flash** with automatic **Groq Fallback** and a built-in **MCP Server**.
+A multi-agent AI career assistant — FastAPI + React + **Gemini** with an automatic **Groq fallback**, a built-in **MCP server**, and a second product surface for recruiters: **AI candidate search** (web app + Chrome extension).
 
 Uploads your resume, reads your GitHub (deep: pinned repos, README, contributions) and LinkedIn profile, searches for **real, recent jobs** matching your preferences, then generates tailored resumes and cover letters that **reproduce your original document's visual style** as downloadable PDF and Word files.
 
@@ -38,7 +38,8 @@ flowchart TD
         R5[POST /api/applications/generate]
         R6[POST /api/applications/export]
         R7[POST /api/coach/chat\nGET  /api/coach/stream]
-        R8[GET /api/ops/traces\nGET /api/ops/graph/*]
+        R8[GET /api/ops/traces\nGET /api/ops/graph/*\nGET /api/ops/llm-check]
+        R9[POST /api/recruiter/upload · rank · clarify\nGET · DELETE /api/recruiter/pool]
     end
 
     subgraph PIPELINE["LangGraph Pipeline Orchestrator"]
@@ -56,7 +57,7 @@ flowchart TD
         A4["🔗 LinkedInAgent\n3-tier: API → HTML → paste\n(linkedin-api)"]
         A5["🟢 LangChain ToolNode\nLCJobRanker\n(@tool: Adzuna + estimate)"]
         A6["🔵 ADK LlmAgent\nAdkJobSearchAgent\n(AgentTool + ToolContext)"]
-        A7["📝 DocumentGeneratorAgent\nGemini 2.5 Flash\n(resume · cover · notes)"]
+        A7["📝 DocumentGeneratorAgent\nGemini\n(resume · cover · notes)"]
         A8["💬 LangGraph Coach Graph\nChatGoogleGenerativeAI\n(+ get_interview_tips tool)"]
         A9["🔵 ADK EvalAgent\n(BuiltInCodeExecutor)"]
     end
@@ -73,7 +74,7 @@ flowchart TD
     end
 
     subgraph EXT["External APIs"]
-        E1["🤖 Gemini 2.5 Flash (+ Groq fallback)\ngoogle-generativeai\ngoogle-adk · google-genai\nmodel configurable via GEMINI_MODEL"]
+        E1["🤖 Gemini (+ Groq fallback)\ngoogle-generativeai\ngoogle-adk · google-genai\nmodel configurable via GEMINI_MODEL"]
         E2["🐙 GitHub REST API\n+ GraphQL (pinned repos)"]
         E3["🔗 LinkedIn\nlinkedin-api (unofficial)\n+ public HTML scrape"]
         E4["💼 Adzuna Jobs API\nFree: 250 calls/month\n20+ country endpoints"]
@@ -173,7 +174,14 @@ flowchart TD
 | LangGraph pipeline | ✅ Typed `StateGraph` — `ProfilePipelineState`, `JobSearchState`, `CoachState` |
 | Graph topology inspection | ✅ Mermaid via `/api/ops/graph/{profile\|jobs\|coach}` |
 | MCP server | ✅ `mcp_server.py` exposes parse/search/coach as MCP tools over stdio |
-| Automatic Gemini→Groq fallback | ✅ Triggers on Gemini 429 (quota) or missing key |
+| Automatic Gemini→Groq fallback | ✅ On **any** Gemini failure — quota, timeout, 5xx, blocked, empty or unparseable output — via one shared layer (`utils/llm.py`) with a per-provider circuit breaker |
+| Never-blank profile form | ✅ Regex extracts email / phone / LinkedIn / GitHub when the model leaves them empty; works even if every LLM is down |
+| Deadlines on slow AI calls | ✅ Every step has a time budget below the UI's timeout; slow GitHub/LinkedIn return a notice instead of hanging |
+| Honest failures | ✅ No fabricated fallback data: failures show the real reason with **Retry** / **Continue without analysis** |
+| LLM diagnostics | ✅ `GET /api/ops/llm-check` makes one tiny live call per provider and reports the real error (quota / auth / model retired / timeout) |
+| **Recruiter candidate search** | ✅ Upload résumés → dedupe → hybrid search (BM25 + embeddings + skill coverage) → batched LLM rerank with explanations |
+| Chrome extension (recruiter) | ✅ Manifest V3, TypeScript — grab a job description from the active tab and rank your pool |
+| Ranking evaluation | ✅ nDCG / MRR / P@1 / keyword-trap rate on the production code (`scripts/eval_ranking.py`) |
 
 ---
 
@@ -199,7 +207,19 @@ cp .env.example .env
 | `GITHUB_TOKEN` | https://github.com/settings/tokens | 60 → 5,000 req/hr; **pinned repos** (requires auth) |
 | `LINKEDIN_EMAIL` + `LINKEDIN_PASSWORD` | Your LinkedIn account | Full profile scrape via linkedin-api |
 
+Provider order and all time budgets are tunable (`LLM_PROVIDERS`, `LLM_TIMEOUT_S`, `ANALYSE_BUDGET_S`, `RERANK_BLEND`, …) — see the commented section of `.env.example`.
+
 Both `GEMINI_MODEL` and `GROQ_MODEL` are also configurable in `.env` — both providers retire model IDs periodically, so check `.env.example` for the current defaults and links to each provider's deprecation page if a call starts failing.
+
+### Verify your setup
+
+With the backend running, check that your keys and models actually work:
+
+```bash
+curl http://localhost:8000/api/ops/llm-check
+```
+
+It makes one tiny call to Gemini and one to Groq and reports `ok`, the latency, and — if a provider fails — the real error kind (`quota`, `auth`, `timeout`, `other`). Never returns your keys.
 
 ### Run with Docker (easiest)
 
@@ -325,7 +345,11 @@ JD / query ─▶ filters (min years, must-have skills)
 | **Web UI** | Filters, append-or-replace uploads, pool restored after refresh, cancel-stale searches, skill chips, strengths/gaps, contact links, CSV export (formula-injection-safe) | `frontend/src/pages/RecruiterSearch.jsx` |
 | **Extension** | MV3, TypeScript, on-demand injection under `activeTab`, `JobPosting` JSON-LD first | `extension/` |
 
-API additions: `POST /rank` accepts `min_years` and `must_have`; `POST /upload?mode=append`; `GET|DELETE /pool`. Responses carry `requirements`, `meta.stages`, `meta.cache_hit`, `meta.partial`, and per-result `matched_skills`, `missing_skills`, `llm_score`, `retrieval_score`.
+API: `POST /api/recruiter/upload?mode=replace|append` · `POST /rank` (`min_years`, `must_have`, `top_n`, `ranker_mode: llm | hybrid_no_llm`) · `POST /clarify` · `GET|DELETE /pool`. Responses carry `requirements`, `meta` (`stages`, `cache_hit`, `partial`, `degraded`, `filtered_out`) and, per candidate, `score`, `llm_score`, `retrieval_score`, `matched_skills`, `missing_skills`, `claimed_only_skills`, `strengths`, `gaps`, contact fields.
+
+**Ranking modes.** *LLM* (default) shortlists with the deterministic signals, then reranks with Gemini→Groq. *Rank (No LLM)* returns the deterministic ranking only — free and fast, but scores are pool-relative match signals, not AI judgements. If both providers fail the LLM mode degrades to the deterministic ranking and says so (`meta.degraded`).
+
+**Why skills count as "demonstrated" vs "listed only".** A project manager who *lists* React must not outrank an engineer who *does* React work. Skills found in a role title, summary or projects count fully; skills only in the skills list count a quarter; skills implied by the work (Next.js ⇒ React, Helm ⇒ Kubernetes, Apex ⇒ Salesforce) count as demonstrated. The offline evaluation includes this exact case.
 
 Design trade-offs, measurements and the scale path to ~1M records: [`ARCHITECTURE_DECISIONS.md`](ARCHITECTURE_DECISIONS.md).
 
@@ -352,17 +376,20 @@ Open a job posting, click the icon, **Grab from page**, **Find top N**.
 cd backend
 pip install -r requirements.txt -r requirements-dev.txt
 ruff check .
-pytest                      # 165 tests — no API keys or network needed
+pytest                      # 179 tests — no API keys or network needed
+cd .. && python scripts/eval_ranking.py --detail   # ranking-quality report
 
-# Extension
+# Extension (29 tests)
 cd extension
 npm ci && npm run typecheck && npm test && npm run build
 
-# Frontend
+# Frontend (helper unit tests + production build)
 cd frontend && npm ci && npm test && npm run build
 ```
 
-CI (`.github/workflows/ci.yml`) runs all three on every push and PR. Tests never call a real LLM: the provider functions are stubbed, so the suite covers the Gemini→Groq fallback chain and the degraded mode deterministically.
+CI (`.github/workflows/ci.yml`) runs all three on every push and PR. Tests never call a real LLM: the provider functions are stubbed, so the suite covers the Gemini→Groq fallback chain, the degraded mode, and **stalled-provider** scenarios (a hung Gemini must not push any endpoint past its deadline) deterministically. The CI job also runs the ranking-quality evaluation.
+
+> Not covered by automated tests: live Gemini/Groq calls and a real Chrome session. Use `/api/ops/llm-check` and the manual extension steps above to verify those on your machine.
 
 ---
 
@@ -375,7 +402,7 @@ ai-career-copilot/
 │   ├── mcp_server.py                Exposes parse/search/coach as MCP tools over stdio
 │   ├── requirements.txt             All Python deps (incl. google-adk, langgraph)
 │   ├── agents/
-│   │   ├── base.py                  Shared Gemini async wrapper
+│   │   ├── base.py                  Provider call functions (Gemini w/ SDK deadline + no hidden retry, Groq) + BaseAgent
 │   │   ├── resume_parser.py         Agent 1: text extraction + contact parsing
 │   │   ├── github_agent.py          Agent 2: REST + GraphQL + README + contributions
 │   │   ├── linkedin_agent.py        Agent 3: 3-tier LinkedIn enrichment
@@ -393,7 +420,10 @@ ai-career-copilot/
 │   │   ├── coach.py                 /api/coach — LangGraph primary + streaming fallback
 │   │   ├── ops.py                   /api/ops — traces, stats, graphs, eval
 │   │   └── recruiter.py             /api/recruiter — upload, clarify, rank (thin HTTP layer)
-│   ├── tests/                       pytest: core logic, guardrails, API (LLMs stubbed)
+│   ├── tests/                       179 pytest tests: search core, ranker, LLM layer, timeouts, API (LLMs stubbed)
+│   ├── evaluation/                  Golden set + harness: nDCG / MRR / P@1 on the production ranker
+│   ├── pyproject.toml               pytest + ruff config
+│   ├── requirements-dev.txt         pytest, pytest-asyncio, ruff
 │   ├── models/
 │   │   └── schemas.py               Pydantic: CandidateProfile, ResumeLayout, Job, …
 │   └── utils/
@@ -401,8 +431,15 @@ ai-career-copilot/
 │       ├── layout_analyser.py       Gemini Vision → ResumeLayout detection
 │       ├── doc_export.py            Layout-aware PDF (ReportLab) + DOCX (python-docx)
 │       ├── job_search_tool.py       Adzuna API — country routing, recency, location
-│       ├── candidate_index.py       Pure search core: normalise, blocked dedup, BM25, hybrid rank
-│       ├── candidate_store.py       Atomic immutable pool + index snapshots
+│       ├── llm.py                   Provider-agnostic LLM chain: error classification, circuit breaker, JSON fall-through
+│       ├── heuristic_parser.py      Regex extraction of contacts / name / skills (no LLM, no quota)
+│       ├── candidate_index.py       Pure search core: normalise, blocked dedup, stemmed BM25, implied skills
+│       ├── candidate_store.py       Atomic immutable pool + index snapshots (BM25 + vectors + skill terms)
+│       ├── jd_analysis.py           JD → must/nice skills + min years; evidence-weighted skill coverage
+│       ├── vector_index.py          numpy dense retrieval (multi-field cosine)
+│       ├── embeddings.py            Batched embedding client, query cache, model pinning
+│       ├── recruiter_ranker.py      Filters, fused scoring, recall guard, batched grounded LLM rerank, cache
+│       ├── ranking_metrics.py       nDCG / MRR / precision / trap-rate
 │       ├── guardrails.py            Prompt-injection screening (input + output)
 │       ├── observability.py         @traced + ring buffer + stats
 │       └── eval_harness.py          Rubric scoring for cover letters, resumes, jobs
@@ -410,6 +447,7 @@ ai-career-copilot/
 │   └── src/
 │       ├── pages/
 │       │   ├── ProfilePage.jsx      4-step onboarding with OCR + layout badges
+│       │   ├── RecruiterSearch.jsx  Upload pool, filters, ranked results with explanations, CSV export
 │       │   ├── JobsPage.jsx         Live/Estimated badges, location/recency header
 │       │   ├── ApplicationsPage.jsx Queue + PDF/DOCX download buttons
 │       │   └── CoachPage.jsx        Streaming coach, 4 modes, quick prompts
@@ -417,11 +455,14 @@ ai-career-copilot/
 │       │   ├── Sidebar.jsx          Pinned repos, LinkedIn status, layout badge
 │       │   ├── Pipeline.jsx         5-step agent progress visualiser
 │       │   └── UI.jsx               Shared primitives (Card, Btn, Tabs, AgentMsg…)
+│       ├── lib/recruiterUtils.js    Pure helpers (skill parsing, CSV export, funnel text) + node:test tests
 │       └── hooks/
 │           ├── useStore.jsx          Global state (layout, pinned repos, li_structured)
 │           └── useApi.js             API client (exportDoc passes resume_layout)
 ├── extension/                       MV3 Chrome extension (TypeScript, esbuild, vitest)
 │   └── src/                         jd-extractor.ts · api.ts · popup.ts · types.ts
+├── scripts/eval_ranking.py          Offline ranking-quality report (real code, golden set)
+├── ARCHITECTURE_DECISIONS.md        Trade-offs, measurements, scale path
 ├── .github/workflows/ci.yml         backend + extension + frontend
 ├── deployment/
 │   ├── deploy.sh                    Cloud Run one-command deploy
@@ -432,6 +473,36 @@ ai-career-copilot/
 ├── .dockerignore                    Keeps node_modules/.git/.env out of build contexts
 └── .env.example                     All env vars documented
 ```
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause → what to do |
+|---|---|
+| Profile fields come back blank | Check the backend log for `LLM provider … failed`. Run `GET /api/ops/llm-check` to see whether Gemini and/or Groq are failing and why. Contact details are still filled by regex even if both are down. |
+| `503 … high demand` / `429 quota` in the log | Gemini is overloaded or out of quota. The app falls back to Groq automatically (`LLM answered via fallback provider groq`) and pauses Gemini briefly. Requests are slower, not broken. |
+| "GitHub enrichment timed out" | The server hit its time budget (`GITHUB_BUDGET_S`) and returned your profile unchanged with a notice. Retry; add `GITHUB_TOKEN` for higher GitHub rate limits. |
+| "The AI analysis couldn't be completed" | Both AI paths failed or ran out of the `ANALYSE_BUDGET_S` budget. Your profile is saved — use **Retry analysis** or **Continue without analysis**. The log lines starting `analysis path` say why. |
+| Groq returns empty output | `openai/gpt-oss-*` are *reasoning* models and can spend their token budget thinking. Set `GROQ_MODEL` to a non-reasoning model (e.g. `llama-3.3-70b-versatile`) if `llm-check` shows empty content. |
+| A model call starts failing with "model not found" | Providers retire model IDs. Update `GEMINI_MODEL` / `GROQ_MODEL` (see `.env.example`). |
+| Extension says it can't reach the server | Enter the backend URL (`https://…` for hosted, `http://localhost:8000` locally) and approve the permission prompt. Upload résumés in the web app first. |
+
+---
+
+## Known limitations
+
+Stated plainly, so nobody discovers them in a demo:
+
+- **Single-tenant, in-memory candidate pool.** One upload replaces (or appends to) the pool for *everyone* using the server, and it is lost on restart. Fine for a demo or a single recruiter; a multi-user deployment needs per-organisation storage (Postgres + pgvector / OpenSearch). The seam is `utils/candidate_store.py`.
+- **No authentication** on the API; candidate data (including contact details) is returned to any caller.
+- **Skill matching is vocabulary-based.** Requirements are detected from a ~130-term seed list plus skills seen in the uploaded pool. A skill outside both is not extracted from a JD, so it cannot be reported as "missing". Skills written as phrases or with separators (e.g. `Compensation/payroll`, `ADP Payroll System`) are matched as whole strings, so they may not satisfy a bare requirement like `payroll`. Treat the matched / missing chips as a guide, not ground truth.
+- **Domain bias of the seed vocabulary:** it is technology-heavy. Non-tech domains rely on skills present in the pool.
+- **"No LLM" scores are pool-relative match signals**, not absolute grades; with a very homogeneous pool the semantic component contributes little.
+- **Anonymised résumé datasets have no names**, so candidates appear as "Unnamed candidate" with their title and file name.
+- **Ranking quality is measured on a small golden set** (22 candidates, 4 scenarios) as a regression guard — not a claim about accuracy on your data. The embedding variant in that harness uses hand-made vectors. Measure on real, recruiter-labelled data before relying on it.
+- **`google-generativeai` is end-of-life** upstream; migrating to `google-genai` is future work.
+- No consent / retention / deletion workflow and no bias audit for candidate data — required before processing real candidates in production.
 
 ---
 
